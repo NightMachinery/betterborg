@@ -4,9 +4,12 @@ If `${nightNotes}/public/cheatsheets/borg/AGENTS.md` exists, read it first.
 
 ## Deployment authorization
 
-Requests to implement or fix Betterborg include testing, committing, pushing
-to both maintained remotes, and deploying the completed changes to the
-existing Betterborg server. Routine deployments and the bot restarts they
+Always deploy after finishing a self-contained change: commit, push to both
+maintained remotes (`origin` and `gl`), and deploy it to the existing
+Betterborg server before reporting it done. This holds for every change,
+however small (a single alias or config entry included), not only for
+explicit implement or fix requests; a change that is not deployed is not
+finished. Routine deployments and the bot restarts they
 require are pre-authorized. Do not ask for separate deployment or restart
 approval unless the user explicitly requests code-only work or an action
 falls outside the existing deployment procedure.
