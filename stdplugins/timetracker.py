@@ -138,6 +138,8 @@ subs = {
     "soal": "study_ra_soal",
     ##
     "drive": "study_driving_car",
+    "conf": "study_conference",
+    "neurips": "study_conference_neurips",
     ###
     "sc": "chores_self_study",
     # "sc": "study_chore",
