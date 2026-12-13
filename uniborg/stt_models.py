@@ -9,6 +9,8 @@ There are two kinds of model:
   takes audio and nothing else: no system instruction, no schema, and it
   ignores a text prompt. It answers in an `audioTranscription` part, which
   llm-gemini does not read, so `transcribe` calls the API directly.
+- A *GPT model* is a provider-neutral GPT family, which hears audio and reads
+  images through the Responses API (`stt_providers.transcribe_gpt`).
 """
 
 import asyncio
@@ -23,6 +25,7 @@ import httpx
 import llm
 
 from uniborg.constants import (
+    GPT_ASTRA,
     GEMINI_FLASH_2_5,
     GEMINI_FLASH_3,
     GEMINI_FLASH_LATEST,
@@ -35,6 +38,7 @@ AUTO_LABEL = "Auto"
 
 MEDIA = "media"
 SPEECH = "speech"
+GPT = "gpt"
 
 
 @dataclass(frozen=True)
@@ -66,6 +70,7 @@ STT_MODEL_CHOICES = (
     SttModel(
         "3.5-transcribe", "gemini/gemini-3.5-transcribe", "3.5 Transcribe", SPEECH
     ),
+    SttModel("gpt-astra", GPT_ASTRA, "GPT Astra", GPT),
 )
 _BY_SLUG = {model.slug: model for model in STT_MODEL_CHOICES}
 _BY_ID = {model.model_id: model for model in STT_MODEL_CHOICES}

@@ -96,7 +96,10 @@ alone. =/settings= discards hallucinated visual descriptions for audio-only
 media by default; turn it off to keep them. Both providers also offer Gemini
 3.5 Transcribe (speech only, plain
 text; videos need =ffmpeg= on the host). Files it cannot hear, such as images,
-are read by the newest Flash Lite, under a warning. Provider setup, models and retry behavior are in
+are read by the newest Flash Lite, under a warning. The OpenAI GPT provider
+transcribes with GPT Astra (6.3 and newer hear audio), on the backend
+=/openaiProvider= picks: your OpenAI key, Codex, or your ChatGPT plan.
+Provider setup, models and retry behavior are in
 [[file:docs/stt_models.md][docs/stt_models.md]].
 
 * reply-chainer

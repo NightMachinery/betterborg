@@ -4,20 +4,35 @@ No project, region or service-account credentials are needed for Express mode.
 HTTP clients are created inside the STT proxy context, including key validation.
 """
 
+import asyncio
 import base64
 import json
 import re
 from dataclasses import dataclass
 from functools import partial
+from typing import Optional
 
 import httpx
 
-from uniborg import antigravity, gemini_providers, prompts, stt_models
-from uniborg.constants import GEMINI_FLASH_LATEST, GEMINI_FLASH_LITE_LATEST
+from uniborg import (
+    antigravity,
+    chatgpt_plan,
+    codex_aliases,
+    codex_util,
+    gemini_providers,
+    key_sharing,
+    openai_providers,
+    prompts,
+    stt_models,
+)
+from uniborg.constants import GEMINI_FLASH_LATEST, GEMINI_FLASH_LITE_LATEST, GPT_ASTRA
 
 GEMINI = gemini_providers.AI_STUDIO
 VERTEX = gemini_providers.VERTEX
 ANTIGRAVITY = gemini_providers.ANTIGRAVITY
+#: GPT models, on the backend the user's `/openaiProvider` picks.
+OPENAI = "openai"
+OPENAI_API_BASE = "https://api.openai.com/v1"
 
 
 @dataclass(frozen=True)
@@ -72,7 +87,22 @@ PROVIDERS = {
         model_ids=("gemini/gemini-3.8-flash",),
         auto_models=("gemini/gemini-3.8-flash",),
     ),
+    OPENAI: Provider(
+        "OpenAI GPT",
+        "https://platform.openai.com/api-keys",
+        OPENAI_API_BASE,
+        model_ids=(GPT_ASTRA,),
+        auto_models=(GPT_ASTRA,),
+    ),
 }
+
+#: The backends `/openaiProvider` offers for transcription: chat's, without
+#: OpenRouter, whose audio input is untested.
+OPENAI_BACKEND_CHOICES = tuple(
+    provider
+    for provider in openai_providers.LABELS
+    if provider != openai_providers.OPENROUTER
+)
 
 
 def normalize_provider(provider: str | None) -> str:
@@ -87,15 +117,17 @@ def resolve_model(provider: str, model: str) -> str:
 
 
 def model_options(provider: str) -> dict[str, str]:
-    options = stt_models.menu_options()
+    """The menu of PROVIDER; one without a model list offers every Gemini model."""
     supported = PROVIDERS[provider].model_ids
-    if not supported:
-        return options
     return {
         slug: label
-        for slug, label in options.items()
+        for slug, label in stt_models.menu_options().items()
         if slug == stt_models.AUTO
-        or stt_models.model_for_slug(slug).model_id in supported
+        or (
+            stt_models.model_for_slug(slug).model_id in supported
+            if supported
+            else stt_models.model_for_slug(slug).kind != stt_models.GPT
+        )
     }
 
 
@@ -148,8 +180,20 @@ async def _post(
     return payload
 
 
+async def _validate_openai_key(key: str) -> None:
+    async with httpx.AsyncClient(timeout=30) as client:
+        response = await client.get(
+            f"{OPENAI_API_BASE}/models", headers={"Authorization": f"Bearer {key}"}
+        )
+    if response.status_code != 200:
+        raise ProviderError(OPENAI, response.status_code)
+
+
 async def validate_key(provider: str, key: str) -> None:
-    """Check the intended endpoint with token counting, without generating text."""
+    """Check the intended endpoint without generating text."""
+    if provider == OPENAI:
+        await _validate_openai_key(key)
+        return
     payload = await _post(
         provider,
         "gemini-2.5-flash-lite",
@@ -259,7 +303,7 @@ async def transcribe_antigravity(
         session = await client.new_session()
         await client.set_model(session, model, "low")
         await client.prompt(
-            prompt + prompts.read("transcribe/antigravity-format").format(schema=json.dumps(schema.model_json_schema())),
+            json_prompt(prompt, schema),
             collect,
             media=media,
         )
@@ -270,3 +314,209 @@ async def transcribe_antigravity(
             "Antigravity did not return a transcription."
         )
     return text
+
+
+def json_prompt(prompt: str, schema) -> str:
+    """PROMPT, asking for an answer in SCHEMA, for a model without schema support."""
+    return prompt + prompts.read("transcribe/json-format").format(
+        schema=json.dumps(schema.model_json_schema())
+    )
+
+
+# --- GPT models ---
+
+
+class GptTranscriptionError(Exception):
+    """A GPT transcription that cannot run; the message is for the user."""
+
+
+#: The ChatGPT plan is connected in the chat bot; its login is shared.
+PLAN_CONNECT_NEEDED = (
+    "Your ChatGPT plan connection needs setup or renewal. Send /ChatGPT_Login "
+    "to the chat bot privately, or choose another backend with /openaiProvider."
+)
+
+
+@dataclass(frozen=True)
+class GptRoute:
+    """Where one GPT transcription runs (`openai_providers.choose_backend`)."""
+
+    #: The provider-neutral GPT id.
+    model: str
+    backend: str
+    #: The OpenAI API keys to try, in order, when a backend is the API.
+    keys: tuple[str, ...] = ()
+    fallback: Optional[str] = None
+    #: Why this backend answers, for the user.
+    note: Optional[str] = None
+
+
+async def gpt_route(
+    *,
+    user_id: int,
+    model: str,
+    provider: str,
+    codex_access: bool,
+    quota: openai_providers.QuotaMemory,
+    own_key,
+    chosen: bool = True,
+) -> GptRoute:
+    """The route of USER_ID's MODEL on PROVIDER, keys known to be spent last."""
+    if provider == openai_providers.CHATGPT_PLAN:
+        if not chatgpt_plan.linked(user_id):
+            raise GptTranscriptionError(PLAN_CONNECT_NEEDED)
+        return GptRoute(model, provider)
+    keys = [
+        credential.api_key
+        for credential in key_sharing.chain(
+            user_id, "openai", codex_access=codex_access, own_key=own_key
+        )
+    ]
+    fresh = [key for key in keys if not await quota.key_spent_until(key)]
+    spent = [key for key in keys if key not in fresh]
+    route = openai_providers.choose_backend(
+        provider,
+        codex_access=codex_access,
+        openai_any=bool(keys),
+        openai_usable=bool(fresh),
+        codex_exhausted=bool(await quota.codex_spent_until()),
+        chosen=chosen,
+    )
+    if route.backend == openai_providers.CODEX and not codex_access:
+        raise GptTranscriptionError(
+            "Codex is not enabled for you. Choose another backend with /openaiProvider."
+        )
+    return GptRoute(
+        model,
+        route.backend,
+        keys=tuple(fresh + spent),
+        fallback=route.fallback,
+        note=route.note,
+    )
+
+
+async def _gpt_parts(attachments) -> list[dict]:
+    """Chat-format parts for ATTACHMENTS: their sound as audio, images as images.
+
+    Video is heard, not seen: the Responses API reads video only through a
+    hosted tool and uploaded files.
+    """
+    parts = []
+    sounding = []
+    for attachment in attachments:
+        mime_type = stt_models._mime_type(attachment)
+        if mime_type.startswith("image/"):
+            data = base64.b64encode(attachment.content_bytes()).decode("ascii")
+            parts.append(
+                {
+                    "type": "image_url",
+                    "image_url": {"url": f"data:{mime_type};base64,{data}"},
+                }
+            )
+        elif stt_models.has_sound(attachment):
+            sounding.append(attachment)
+    if sounding:
+        try:
+            sound = await stt_models.audio_inputs(sounding)
+        except stt_models.NoSoundError:
+            sound = None
+        for item in sound.audio if sound else ():
+            audio = await codex_util.responses_audio(item.data, item.mime_type)
+            data = base64.b64encode(audio.data).decode("ascii")
+            parts.append(
+                {
+                    "type": "image_url",
+                    "image_url": {"url": f"data:{audio.mime_type};base64,{data}"},
+                }
+            )
+    if not parts:
+        raise GptTranscriptionError(
+            "Send an audio clip, an image, or a video with sound."
+        )
+    return parts
+
+
+async def transcribe_gpt(
+    *,
+    route: GptRoute,
+    user_id: int,
+    attachments,
+    prompt: str,
+    schema,
+    quota: openai_providers.QuotaMemory,
+    reasoning_effort: str = "low",
+) -> str:
+    """The JSON transcript of ATTACHMENTS by ROUTE's model.
+
+    An OpenAI key out of credit, or a Codex account over its usage limit, is
+    remembered in QUOTA, and the next key or ROUTE's fallback backend tries.
+    """
+    if any(stt_models.has_sound(attachment) for attachment in attachments) and not (
+        codex_util.hears_audio(route.model)
+    ):
+        raise GptTranscriptionError(
+            f"{gpt_label(route.model)} cannot hear audio. "
+            "Choose a Gemini provider with /provider."
+        )
+    messages = [
+        {"role": "system", "content": json_prompt(prompt, schema)},
+        {"role": "user", "content": await _gpt_parts(attachments)},
+    ]
+
+    async def respond(backend, **credentials):
+        response = await codex_util.stream_codex_response(
+            event=None,
+            response_message=None,
+            model=openai_providers.backend_model(route.model, backend),
+            messages=messages,
+            reasoning_effort=reasoning_effort,
+            max_retries=0,
+            **credentials,
+        )
+        return response.text
+
+    last_error = None
+    for backend in (route.backend, route.fallback):
+        if backend == openai_providers.OPENAI:
+            if not route.keys:
+                last_error = GptTranscriptionError(
+                    "No OpenAI API key is set. Add one with /setOpenAIKey."
+                )
+            for key in route.keys:
+                try:
+                    return await respond(backend, api_key=key)
+                except Exception as exc:
+                    if key_sharing.classify_key_failure(exc) is None:
+                        raise
+                    if openai_providers.is_insufficient_quota(exc):
+                        await quota.mark_key_spent(key)
+                    last_error = exc
+        elif backend == openai_providers.CODEX:
+            try:
+                return await respond(backend)
+            except codex_util.CodexStreamError as exc:
+                if exc.usage_limit is None:
+                    raise
+                await quota.mark_codex_spent(exc.usage_limit.resets_at)
+                last_error = exc
+        elif backend == openai_providers.CHATGPT_PLAN:
+            try:
+                token, account = await asyncio.to_thread(
+                    chatgpt_plan.credentials, user_id
+                )
+            except chatgpt_plan.PlanError:
+                raise GptTranscriptionError(PLAN_CONNECT_NEEDED) from None
+            credentials = {"plan_token": token}
+            if account is not None:
+                credentials["plan_account_id"] = account
+            return await respond(backend, **credentials)
+        elif backend is not None:
+            raise ValueError(f"Unknown GPT backend: {backend!r}")
+    raise last_error or GptTranscriptionError("No GPT backend is available.")
+
+
+def gpt_label(model: str) -> str:
+    """`GPT-6.3 Astra` for the neutral MODEL: the model its alias points at now."""
+    codex_id = openai_providers.backend_model(model, openai_providers.CODEX)
+    resolution = codex_aliases.resolution_for(codex_id)
+    return resolution.display_name if resolution else stt_models.label_for(model)

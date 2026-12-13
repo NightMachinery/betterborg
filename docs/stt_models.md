@@ -228,6 +228,35 @@ the same way.
 The transcript log (`~/.borg/stt/log/<user id>/`) records the model that
 answered, not the first one tried.
 
+## OpenAI GPT
+
+The **OpenAI GPT** provider transcribes with GPT Astra, which hears audio from
+GPT-6.3 Astra on (see "Audio" in [openai_provider.md](openai_provider.md)).
+Its `/model` menu has Auto and GPT Astra, which are the same thing. While the
+alias still points at an older Astra, a file with sound is refused before any
+request is made.
+
+- **Where it runs.** `/openaiProvider` in the STT bot offers chat's backends
+  except OpenRouter: the user's OpenAI key, Codex (for users with Codex
+  access, decided by the chat bot's `llm_chat_config`), the personal ChatGPT
+  plan, and the two Auto orders. The choice is saved apart from chat's, as
+  `openai_provider` in the STT preferences. The default is chat's: the
+  OpenAI key, or Codex when there is no key and the user has access, with a
+  note under the transcript saying so.
+- **Keys.** The OpenAI key is the one the chat bot saves (`llm_db`, service
+  `openai`), so `/setOpenAIKey` in either bot sets it. Shared keys and the
+  admin share apply as in chat (`key_sharing.chain`). A key out of credit is
+  remembered in the Redis quota memory chat uses, and the next key or the
+  fallback backend answers. The ChatGPT plan is connected in the chat bot
+  with `/ChatGPT_Login`.
+- **Request.** One Responses request with the transcription prompt, the JSON
+  schema written into the instructions (`prompts/transcribe/json-format.md`,
+  as for Antigravity), each file's sound as `input_audio` (ffmpeg converts
+  non-Ogg audio and the sound of videos to Ogg Opus) and images as
+  `input_image`. Videos are heard, not seen. Reasoning effort is `low`.
+- **No retries.** Unlike Auto on the Gemini providers, a failed GPT request
+  is not retried on another model.
+
 ## Not offered
 
 Google Cloud's Chirp 3 was considered and left out. It refuses API keys: it
