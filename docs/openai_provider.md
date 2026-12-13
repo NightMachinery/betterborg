@@ -147,6 +147,11 @@ backends that use the Responses API: Codex, an OpenAI key, and a
 device-linked ChatGPT plan. `codex_aliases.AUDIO_INPUT_SINCE` lists the first
 version of each family that hears audio; Sol and Luna have none yet.
 
+Checked live on 2026-12-13: the Codex catalog lists `gpt-6.3-astra` with
+`input_modalities: ["text", "image", "audio"]` (6.2 and 6 Astra: text and
+image), and a Codex request with an Ogg Opus `input_audio` part was answered
+correctly.
+
 - Every backend reads the alias that the Codex catalog moves
   (`codex_aliases`), so if that catalog cannot be read, Astra stays on its old
   slug and hears nothing, even through an OpenAI key.
