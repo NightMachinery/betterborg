@@ -91,6 +91,4 @@ STT_MODEL_UNAVAILABLE_SECONDS = 30 * 24 * 3600
 STT_RETRIES_PER_MODEL = 4  # attempts on each model before moving to the next
 STT_RETRY_SLEEP = 10.0  # seconds between all retry attempts
 STT_RETRY_MAX_DELAY = 180.0  # upper cap per sleep
-ADMIN_ONLY_COMMAND_IGNORED = (
-    "You have invoked an admin-only command. Your request has been ignored."
-)
+ADMIN_ONLY_COMMAND_IGNORED = "This command is for admins only."
