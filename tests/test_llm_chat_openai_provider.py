@@ -347,7 +347,7 @@ class ChatGPTQuickstartTests(unittest.IsolatedAsyncioTestCase):
         ) as send, patch.object(plugin.user_manager, "set_openai_provider") as select:
             await plugin._chatgpt_quickstart_press(event, f"{USER_ID}:en:connect")
             await pending[USER_ID]
-        start.assert_awaited_once_with(USER_ID)
+        start.assert_awaited_once_with(USER_ID, pool=False)
         complete.assert_awaited_once_with(login)
         select.assert_called_once_with(USER_ID, openai_providers.CHATGPT_PLAN)
         self.assertIn(login.user_code, send.await_args.args[1])
