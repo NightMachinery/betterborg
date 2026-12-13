@@ -189,7 +189,7 @@ from uniborg.constants import (
 
 # Import live mode utilities
 from uniborg import gemini_live_util
-from uniborg import chatgpt_plan, codex_device, codex_util
+from uniborg import chatgpt_plan, codex_device, codex_pool, codex_util
 from uniborg import key_sharing
 from uniborg import key_usage
 from uniborg import openai_providers
@@ -1189,6 +1189,8 @@ BOT_COMMANDS = [
 ]
 # This command is intentionally omitted from Telegram's public command list.
 CODEX_USERS_COMMAND = ".codex-users"
+#: The admins' panel of the shared Codex pool (`codex_pool`), also unlisted.
+CODEX_ACCOUNTS_COMMAND = ".codex-accounts"
 # Create a set of command strings (e.g., {"/start", "/help"}) for efficient lookup
 KNOWN_COMMAND_SET = {f"/{cmd['command']}".lower() for cmd in BOT_COMMANDS} | {
     "/codex_login_fa", "/chatgpt_preview_login", "/chatgpt_preview_login_fa",
@@ -1202,6 +1204,7 @@ KNOWN_STRICT_COMMANDS = {
     ".rot",  # Undocumented admin-only command; do not add to help.
     ".tgcaps",  # _core's admin-only capability report.
     CODEX_USERS_COMMAND,
+    CODEX_ACCOUNTS_COMMAND,
 }
 
 
@@ -4865,7 +4868,10 @@ def _is_known_command(text: str, *, strip_bot_username: bool = True) -> bool:
     base, separator, name = command.rpartition("@")
     if separator and name in {n.lower() for n in _bot_usernames()}:
         command = base
-    return command in KNOWN_COMMAND_SET or command == CODEX_USERS_COMMAND
+    return command in KNOWN_COMMAND_SET or command in (
+        CODEX_USERS_COMMAND,
+        CODEX_ACCOUNTS_COMMAND,
+    )
 
 
 def _is_pending_input_message(event, *, awaiting: bool) -> bool:
@@ -7299,6 +7305,12 @@ def register_handlers():
             pattern=rf"(?i)^\.codex-users{bot_username_suffix_re}(?:\s+([\s\S]+))?\s*$"
         )
     )(codex_users_handler)
+    borg.on(
+        events.NewMessage(
+            pattern=rf"(?i)^\.codex-accounts{bot_username_suffix_re}\s*$",
+            func=lambda e: e.is_private and not e.out,
+        )
+    )(codex_accounts_handler)
     #: Not private-only: a stand-in armed in a group has to be cancellable there.
     borg.on(
         events.NewMessage(
@@ -7763,6 +7775,8 @@ async def help_handler(event):
     )
     admin_help = (
         "\n- `.codex-users`: Manage configured users' Codex/image access and personal defaults."
+        "\n- `.codex-accounts`: The shared Codex pool: add accounts (or /Codex_Login), "
+        "reorder or remove them."
         if await util.isAdmin(event)
         else ""
     )
@@ -8909,19 +8923,29 @@ async def _start_codex_device_login(event, language):
         await send_info_message(event, strings["login_failed"], parse_mode=None)
         return
     CHATGPT_PENDING_LOGINS.pop(user_id, None)
+    #: An admin's login is the bot's shared Codex, never a personal plan.
+    pool = await _codex_users_admin(event)
 
     async def run():
         card = None
         try:
-            login = await codex_device.start(user_id)
+            login = await codex_device.start(user_id, pool=pool)
             button = tg_compat.url_button(strings["sign_in"], codex_device.DEVICE_URL)
-            text = f"{strings['device_steps']}\n\n<code>{login.user_code}</code>"
+            steps = CODEX_POOL_DEVICE_STEPS if pool else strings["device_steps"]
+            text = f"{steps}\n\n<code>{login.user_code}</code>"
             card = await send_info_message(
                 event, text, parse_mode="html", buttons=[[button]], link_preview=False
             )
-            await codex_device.complete(login)
-            user_manager.set_openai_provider(user_id, openai_providers.CHATGPT_PLAN)
-            note = strings["login_done"]
+            account = await codex_device.complete(login)
+            if pool:
+                #: A fresh account means Codex as a whole has room again.
+                await OPENAI_QUOTA.clear_codex()
+                note = _codex_pool_joined_note(account)
+            else:
+                user_manager.set_openai_provider(
+                    user_id, openai_providers.CHATGPT_PLAN
+                )
+                note = strings["login_done"]
         except (chatgpt_plan.PlanError, OSError, errors.RPCError):
             note = strings["login_failed"]
         except asyncio.CancelledError:
@@ -8942,6 +8966,139 @@ async def _start_codex_device_login(event, language):
         await send_info_message(event, note, parse_mode=None, reply_to=False)
 
     CODEX_DEVICE_LOGINS[user_id] = asyncio.create_task(run())
+
+
+CODEX_POOL_DEVICE_STEPS = (
+    "This adds a ChatGPT account to the bot's shared Codex pool, which every "
+    "Codex user's requests run on. Open the sign-in page and enter this one-time "
+    "code within 15 minutes. Keep the code private."
+)
+CODEX_POOL_CALLBACK_PREFIX = "cpool:"
+
+
+def _codex_pool_joined_note(account: codex_pool.Account) -> str:
+    count = len(codex_pool.accounts())
+    return (
+        f"✅ {account.label} is in the shared Codex pool "
+        f"({count} account{'s' if count != 1 else ''}). "
+        f"Manage the pool with {CODEX_ACCOUNTS_COMMAND}."
+    )
+
+
+def _codex_meter_text(meter) -> str:
+    if meter is None:
+        return "unknown"
+    used = "?" if meter.used_percent is None else f"{meter.used_percent:.0f}%"
+    reset = f", resets {_format_local(meter.resets_at)}" if meter.resets_at else ""
+    return f"{used} used{reset}"
+
+
+async def _codex_accounts_panel(*, confirm: Optional[str] = None):
+    """The text and buttons of `.codex-accounts`; CONFIRM asks to remove one."""
+    accounts = codex_pool.accounts()
+    active = await codex_pool.active()
+    usages = await asyncio.gather(
+        *(
+            codex_util.fetch_codex_usage(account_id=account.account_id)
+            for account in accounts
+        )
+    )
+    lines = ["**Shared Codex pool**", ""]
+    if not accounts:
+        lines.append(codex_pool.NO_ACCOUNT)
+    for index, (account, usage) in enumerate(zip(accounts, usages), start=1):
+        marker = "▶ " if active and account.account_id == active.account_id else ""
+        lines.append(f"{index}. {marker}{account.label}")
+        spent = await codex_pool.spent_until(account.account_id)
+        if spent is not None:
+            lines.append(f"   Over its usage limit until {_format_local(spent)}")
+        if usage is None:
+            lines.append("   Meters unavailable (login lapsed or backend down)")
+        else:
+            lines.append(f"   Now: {_codex_meter_text(usage.primary)}")
+    lines += [
+        "",
+        "Requests use ▶, the first account not over its limit, and move to the "
+        "next when it runs out. Codex users fall back to their OpenAI key only "
+        "when every account is spent.",
+    ]
+    buttons = []
+    for account in accounts:
+        if confirm == account.account_id:
+            buttons.append(
+                [
+                    tg_compat.callback_button(
+                        f"Remove {account.label}?",
+                        f"{CODEX_POOL_CALLBACK_PREFIX}rmok:{account.account_id}",
+                    ),
+                    tg_compat.callback_button(
+                        "Keep", f"{CODEX_POOL_CALLBACK_PREFIX}show"
+                    ),
+                ]
+            )
+            continue
+        buttons.append(
+            [
+                tg_compat.callback_button(
+                    f"⬆ {account.label}",
+                    f"{CODEX_POOL_CALLBACK_PREFIX}top:{account.account_id}",
+                ),
+                tg_compat.callback_button(
+                    "✖ Remove", f"{CODEX_POOL_CALLBACK_PREFIX}rm:{account.account_id}"
+                ),
+            ]
+        )
+    buttons.append(
+        [
+            tg_compat.callback_button(
+                "➕ Add account", f"{CODEX_POOL_CALLBACK_PREFIX}add"
+            ),
+            tg_compat.callback_button("↻ Refresh", f"{CODEX_POOL_CALLBACK_PREFIX}show"),
+        ]
+    )
+    return "\n".join(lines), buttons
+
+
+async def codex_accounts_handler(event):
+    if not event.is_private or not await _codex_users_admin(event):
+        await send_info_message(event, ADMIN_ONLY_COMMAND_IGNORED, parse_mode=None)
+        return
+    text, buttons = await _codex_accounts_panel()
+    await send_info_message(event, text, parse_mode="md", buttons=buttons)
+
+
+async def _codex_accounts_press(event, action: str) -> None:
+    if not event.is_private or not await _codex_users_admin(event):
+        await event.answer(ADMIN_ONLY_COMMAND_IGNORED, alert=True)
+        return
+    verb, _, account_id = action.partition(":")
+    confirm = None
+    if verb == "add":
+        await event.answer()
+        await _start_codex_device_login(event, "en")
+        return
+    try:
+        if verb == "top":
+            codex_pool.move_to_top(account_id)
+            await event.answer("Tried first from now on.")
+        elif verb == "rm":
+            confirm = account_id
+            await event.answer()
+        elif verb == "rmok":
+            removed = codex_pool.remove(account_id)
+            await event.answer("Removed." if removed else "Already gone.")
+        elif verb == "show":
+            await event.answer()
+        else:
+            await event.answer("This menu is outdated.", alert=True)
+            return
+    except (ValueError, chatgpt_plan.PlanError) as exc:
+        await event.answer(str(exc), alert=True)
+    text, buttons = await _codex_accounts_panel(confirm=confirm)
+    try:
+        await event.edit(text, parse_mode="md", buttons=buttons)
+    except errors.MessageNotModifiedError:
+        pass
 
 
 async def codex_device_login_handler(event):
@@ -12354,6 +12511,12 @@ async def callback_handler(event):
     if data_str.startswith(CHATGPT_QUICKSTART_CALLBACK_PREFIX):
         await _chatgpt_quickstart_press(
             event, data_str[len(CHATGPT_QUICKSTART_CALLBACK_PREFIX) :]
+        )
+        return
+
+    if data_str.startswith(CODEX_POOL_CALLBACK_PREFIX):
+        await _codex_accounts_press(
+            event, data_str[len(CODEX_POOL_CALLBACK_PREFIX) :]
         )
         return
 
