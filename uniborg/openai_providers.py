@@ -323,21 +323,30 @@ class QuotaMemory:
     async def clear_key(self, api_key: str) -> None:
         await self._delete(self._key_name(api_key))
 
-    async def mark_codex_spent(self, until: Optional[datetime] = None) -> None:
+    @staticmethod
+    def _codex_key(account: Optional[str]) -> str:
+        return f"{_CODEX_EXHAUSTED_KEY}:{account}" if account else _CODEX_EXHAUSTED_KEY
+
+    async def mark_codex_spent(
+        self, until: Optional[datetime] = None, *, account: Optional[str] = None
+    ) -> None:
+        """Codex, or its pool ACCOUNT, is over its usage limit until UNTIL."""
         deadline = (
             until.timestamp()
             if until is not None
             else self._clock() + CODEX_EXHAUSTED_DEFAULT_TTL.total_seconds()
         )
         if deadline > self._clock():
-            await self._set(_CODEX_EXHAUSTED_KEY, deadline)
+            await self._set(self._codex_key(account), deadline)
 
-    async def codex_spent_until(self) -> Optional[datetime]:
-        until = await self._get(_CODEX_EXHAUSTED_KEY)
+    async def codex_spent_until(
+        self, *, account: Optional[str] = None
+    ) -> Optional[datetime]:
+        until = await self._get(self._codex_key(account))
         return datetime.fromtimestamp(until, tz=timezone.utc) if until else None
 
-    async def clear_codex(self) -> None:
-        await self._delete(_CODEX_EXHAUSTED_KEY)
+    async def clear_codex(self, *, account: Optional[str] = None) -> None:
+        await self._delete(self._codex_key(account))
 
 
 def _exception_chain(exc: BaseException):

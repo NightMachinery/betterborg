@@ -46,3 +46,44 @@ def _private_quota_memory():
         yield
     finally:
         plugin.OPENAI_QUOTA = saved
+
+
+@pytest.fixture(autouse=True)
+def _private_codex_pool(tmp_path):
+    """Gives every test its own shared Codex pool with one test account.
+
+    Requests on shared Codex then need no login, the real pool under ~/.borg
+    is never read or changed, and the accounts' usage-limit memory stays out
+    of the local Redis. Tests of the pool itself replace both.
+    """
+    import json
+    import time
+
+    from uniborg import codex_pool, openai_providers
+
+    root = tmp_path / "codex-pool"
+    root.mkdir(mode=0o700)
+    account = root / "test-account.json"
+    account.write_text(
+        json.dumps(
+            {
+                "mode": "codex-device",
+                "account_id": "test-account",
+                "access_token": "test-token",
+                "refresh_token": "test-refresh",
+                "expires_at": time.time() + 86400,
+                "owner_id": 1,
+            }
+        )
+    )
+    account.chmod(0o600)
+    order = root / "order.json"
+    order.write_text(json.dumps(["test-account"]))
+    order.chmod(0o600)
+    saved = codex_pool._root, codex_pool.SPENT
+    codex_pool._root = lambda: root
+    codex_pool.SPENT = openai_providers.QuotaMemory()
+    try:
+        yield
+    finally:
+        codex_pool._root, codex_pool.SPENT = saved
