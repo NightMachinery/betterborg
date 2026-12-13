@@ -80,6 +80,49 @@ class CodexAliasTests(unittest.TestCase):
 
         return asyncio.run(codex_aliases.refresh(fetch_catalog=fetch, notify=notify))
 
+    def test_audio_follows_the_catalogs_input_modalities(self):
+        astra = _entry("gpt-6.3-astra", 1, _WITH_ULTRA)
+        astra["input_modalities"] = ["text", "image", "audio"]
+        sol = _entry("gpt-6.4-sol", 1, _WITH_ULTRA)
+        sol["input_modalities"] = ["text", "image", "audio"]
+        self.catalog += [astra, sol]
+
+        self.refresh()
+
+        self.assertTrue(codex_util.hears_audio(OPENAI_CODEX_ASTRA))
+        #: No version table names Sol; the catalog alone says it hears.
+        self.assertTrue(codex_util.hears_audio(OPENAI_CODEX_SOL))
+        self.assertFalse(codex_util.hears_audio(OPENAI_CODEX_LUNA))
+        #: Another process reads them back from Redis.
+        self.forget_memory()
+        asyncio.run(codex_aliases.load())
+        self.assertEqual(
+            codex_aliases.resolution_for(OPENAI_CODEX_SOL).input_modalities,
+            ("text", "image", "audio"),
+        )
+        self.assertTrue(codex_util.hears_audio(OPENAI_CODEX_SOL))
+
+    def test_a_catalog_without_audio_overrides_the_version_table(self):
+        astra = _entry("gpt-6.3-astra", 1, _WITH_ULTRA)
+        astra["input_modalities"] = ["text", "image"]
+        self.catalog.append(astra)
+
+        self.refresh()
+
+        self.assertFalse(codex_util.hears_audio(OPENAI_CODEX_ASTRA))
+
+    def test_newly_listed_modalities_are_announced_once(self):
+        self.refresh()
+        for entry in self.catalog:
+            if entry["slug"] == "gpt-6-astra":
+                entry["input_modalities"] = ["text", "image"]
+
+        self.refresh()
+        self.refresh()
+
+        (notice,) = self.notices
+        self.assertIn("still points at `gpt-6-astra`. Input: text, image.", notice)
+
     def test_todays_catalog_matches_the_pinned_models_so_nothing_is_said(self):
         self.assertEqual(self.refresh(), [])
         self.assertEqual(self.notices, [])
