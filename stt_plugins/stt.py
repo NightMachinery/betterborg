@@ -12,8 +12,11 @@ from uniborg import callback_util
 from uniborg import bot_util
 from uniborg import prompts, stt_models
 from uniborg import antigravity, antigravity_telegram, stt_providers
+from uniborg import chatgpt_plan, codex_aliases, key_sharing, llm_chat_config
+from uniborg import openai_providers
 from uniborg.storage import UserStorage
 from uniborg.constants import (
+    GPT_ASTRA,
     GEMINI_FLASH_LATEST,
     GEMINI_STT_LATEST,
     STT_FILE_LENGTH_THRESHOLD,
@@ -55,10 +58,12 @@ BOT_COMMANDS = [
     {"command": "help", "description": "Show help and instructions"},
     {"command": "setgeminikey", "description": "Set or update your Gemini API key"},
     {"command": "setvertexkey", "description": "Set or update your Vertex AI API key"},
+    {"command": "setopenaikey", "description": "Set or update your OpenAI API key"},
     {
         "command": "provider",
-        "description": "Choose AI Studio, Vertex AI or Google Antigravity",
+        "description": "Choose AI Studio, Vertex AI, OpenAI GPT or Google Antigravity",
     },
+    {"command": "openaiprovider", "description": "Choose where GPT transcription runs"},
     {"command": "antigravity", "description": "Use Google Antigravity for transcription (admins)"},
     {"command": "antigravity_login", "description": "Connect Google Antigravity in DM (admins)"},
     {"command": "model", "description": "Choose the transcription model"},
@@ -237,6 +242,40 @@ def get_provider_key(user_id: int, provider: str | None = None) -> str | None:
     if provider == stt_providers.GEMINI:
         return get_effective_gemini_api_key(user_id)
     return llm_db.get_api_key(user_id=user_id, service=provider)
+
+
+#: OpenAI keys out of credit and a spent Codex account, shared with chat.
+OPENAI_QUOTA = openai_providers.QuotaMemory(get_redis=redis_util.get_redis)
+
+
+async def _codex_access(event) -> bool:
+    """Whether EVENT's sender may use Codex, as the chat bot decides it."""
+    try:
+        return await llm_chat_config.can_use_codex(event, llm_chat_config.load_config())
+    except Exception:
+        logger.exception("STT: could not check Codex access")
+        return False
+
+
+async def _provider_ready(event, provider: str) -> bool:
+    """Whether EVENT's sender can transcribe with PROVIDER without a new key."""
+    user_id = event.sender_id
+    if get_provider_key(user_id, provider):
+        return True
+    if provider != stt_providers.OPENAI:
+        return False
+    if get_openai_backend(user_id) == openai_providers.CHATGPT_PLAN:
+        return chatgpt_plan.linked(user_id)
+    #: As in chat, a user without a key falls back to Codex.
+    codex_access = await _codex_access(event)
+    keys = key_sharing.chain(
+        user_id, "openai", codex_access=codex_access, own_key=_own_api_key
+    )
+    return bool(keys) or codex_access
+
+
+def _own_api_key(user_id: int, service: str) -> str | None:
+    return llm_db.get_api_key(user_id=user_id, service=service)
 
 
 def _antigravity_stt_access_error(event):
@@ -688,6 +727,30 @@ def set_provider_choice(user_id: int, provider: str) -> None:
     _save_preferences(user_id, data)
 
 
+def get_openai_backend(user_id: int) -> str:
+    """USER_ID's `/openaiProvider` choice, chat's default when unset."""
+    choice = (_prefs().get(user_id) or {}).get("openai_provider")
+    return (
+        choice
+        if choice in stt_providers.OPENAI_BACKEND_CHOICES
+        else openai_providers.DEFAULT
+    )
+
+
+def openai_backend_chosen(user_id: int) -> bool:
+    return (_prefs().get(user_id) or {}).get(
+        "openai_provider"
+    ) in stt_providers.OPENAI_BACKEND_CHOICES
+
+
+def set_openai_backend(user_id: int, backend: str) -> None:
+    if backend not in stt_providers.OPENAI_BACKEND_CHOICES:
+        raise ValueError("Unknown OpenAI backend")
+    data = _prefs().get(user_id) or {}
+    data["openai_provider"] = backend
+    _save_preferences(user_id, data)
+
+
 def get_discard_audio_visuals(user_id: int) -> bool:
     return (_prefs().get(user_id) or {}).get("discard_audio_visuals", True)
 
@@ -708,6 +771,9 @@ class SttJob:
     attachments: list
     provider: str = stt_providers.GEMINI
     discard_audio_visuals: bool = True
+    #: For a GPT model: whether the sender may use Codex, and their backend.
+    codex_access: bool = False
+    openai_backend: str = openai_providers.DEFAULT
 
 
 @dataclass
@@ -720,17 +786,27 @@ class Transcription:
     model_name: str = ""
 
 
-def prepare_stt_job(cwd, *, user_id: int, model_choice: Optional[str] = None) -> SttJob:
+def prepare_stt_job(
+    cwd,
+    *,
+    user_id: int,
+    model_choice: Optional[str] = None,
+    codex_access: bool = False,
+) -> SttJob:
     """Checks the key, the model and the files in CWD before any status message.
 
-    MODEL_CHOICE defaults to the user's own (`get_model_choice`).
+    MODEL_CHOICE defaults to the user's own (`get_model_choice`). CODEX_ACCESS
+    lets a GPT model run without an OpenAI key; its route is chosen when the
+    job runs.
 
     Raises `MissingSttKeyError`, `SttRequestError` (with a message for the
     user) or `SttModelLoadError`.
     """
     provider = get_provider_choice(user_id)
     api_key = get_provider_key(user_id, provider)
-    if not api_key:
+    if provider == stt_providers.OPENAI:
+        api_key = api_key or ""
+    elif not api_key:
         if provider == stt_providers.ANTIGRAVITY:
             raise SttRequestError(antigravity.CONNECT_NEEDED)
         raise MissingSttKeyError(
@@ -769,6 +845,8 @@ def prepare_stt_job(cwd, *, user_id: int, model_choice: Optional[str] = None) ->
         attachments=attachments,
         provider=provider,
         discard_audio_visuals=get_discard_audio_visuals(user_id),
+        codex_access=codex_access,
+        openai_backend=get_openai_backend(user_id),
     )
 
 
@@ -861,6 +939,13 @@ async def run_stt_job(
     job: SttJob, *, user_id: int, status_message, italics_marker: str = "__"
 ) -> Transcription:
     """Transcribes JOB, showing retry progress on STATUS_MESSAGE."""
+    if job.provider == stt_providers.OPENAI:
+        return await _run_gpt_job(
+            job,
+            user_id=user_id,
+            status_message=status_message,
+            italics_marker=italics_marker,
+        )
     if job.provider == stt_providers.ANTIGRAVITY:
         if not util.is_admin_by_id(user_id):
             raise SttRequestError(antigravity.UNAVAILABLE)
@@ -959,6 +1044,48 @@ async def run_stt_job(
     )
 
 
+async def _run_gpt_job(
+    job: SttJob, *, user_id: int, status_message, italics_marker: str
+) -> Transcription:
+    """Transcribes JOB with its GPT model, on the backend the user chose."""
+    model = job.models[0]
+    #: The alias the chat bot keeps current; this process only reads it.
+    await codex_aliases.load()
+    label = stt_providers.gpt_label(model)
+    try:
+        async with SttProgress(
+            status_message, italics_marker=italics_marker
+        ) as progress:
+            route = await stt_providers.gpt_route(
+                user_id=user_id,
+                model=model,
+                provider=job.openai_backend,
+                codex_access=job.codex_access,
+                quota=OPENAI_QUOTA,
+                own_key=_own_api_key,
+                chosen=openai_backend_chosen(user_id),
+            )
+            progress.show(f"🎙 Transcribing with {label}")
+            raw = await stt_providers.transcribe_gpt(
+                route=route,
+                user_id=user_id,
+                attachments=job.attachments,
+                prompt=prompts.read("transcribe/transcribe"),
+                schema=TranscriptionResult,
+                quota=OPENAI_QUOTA,
+            )
+    except stt_providers.GptTranscriptionError as exc:
+        raise SttRequestError(str(exc)) from None
+    text = format_transcription(
+        raw,
+        italics_marker=italics_marker,
+        discard_visuals=job.discard_audio_visuals and _audio_only(job.attachments),
+    )
+    if route.note:
+        text += f"\n\n{italics_marker}{route.note}{italics_marker}"
+    return Transcription(text=text, raw=raw, model_name=label)
+
+
 def _log_transcription(event, *, model_name: str, raw: str) -> None:
     try:
         timestamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
@@ -1007,8 +1134,16 @@ async def llm_stt(*, cwd, event, model_choice=None, log=True):
         if note := _antigravity_stt_access_error(event):
             await event.reply(note)
             return
+    codex_access = False
+    if get_provider_choice(event.sender_id) == stt_providers.OPENAI:
+        codex_access = await _codex_access(event)
     try:
-        job = prepare_stt_job(cwd, user_id=event.sender_id, model_choice=model_choice)
+        job = prepare_stt_job(
+            cwd,
+            user_id=event.sender_id,
+            model_choice=model_choice,
+            codex_access=codex_access,
+        )
     except MissingSttKeyError:
         await _start_key_setup(
             event, get_provider_choice(event.sender_id), switch=False
@@ -1185,7 +1320,7 @@ async def _require_private_setup(event) -> bool:
 async def _show_provider_panel(event, *, edit=False, welcome=False, keys=False):
     user_id = event.sender_id
     provider = get_provider_choice(user_id)
-    title = "**API keys**" if keys else "**Gemini provider**"
+    title = "**API keys**" if keys else "**Transcription provider**"
     if welcome:
         title = "Welcome back! Send media to transcribe.\n\n" + title
     choice = get_model_choice(user_id)
@@ -1198,6 +1333,13 @@ async def _show_provider_panel(event, *, edit=False, welcome=False, keys=False):
     buttons = []
     for value, spec in stt_providers.PROVIDERS.items():
         has_key = bool(get_provider_key(user_id, value))
+        if value == stt_providers.OPENAI and not keys and not has_key:
+            ready = await _provider_ready(event, value)
+            marker = "✓ " if value == provider else ""
+            status = "Ready" if ready else "Add key"
+            button_text = f"{marker}{spec.label} · {status}"
+            buttons.append([_provider_button(user_id, button_text, f"use:{value}")])
+            continue
         if value == stt_providers.ANTIGRAVITY:
             if not keys and antigravity.private_admin(event) and antigravity.available():
                 marker = "✓ " if value == provider else ""
@@ -1251,14 +1393,17 @@ async def _start_key_setup(event, provider: str, *, switch: bool) -> None:
     llm_db.AWAITING_KEY_FROM_USERS[user_id] = provider
     llm_db.API_KEY_ATTEMPTS[user_id] = 0
     spec = stt_providers.PROVIDERS[provider]
-    kind = (
-        "Vertex AI Express-mode API key"
-        if provider == stt_providers.VERTEX
-        else "Google AI Studio API key"
-    )
+    if provider == stt_providers.VERTEX:
+        kind = "Vertex AI Express-mode API key"
+    elif provider == stt_providers.OPENAI:
+        kind = "OpenAI API key"
+    else:
+        kind = "Google AI Studio API key"
     text = f"**Set up {spec.label}**\n\nSend your {kind} in the next message. I'll check it before saving and delete your key message.\n\n"
     if provider == stt_providers.VERTEX:
         text += "Use the Express-mode key setup in Vertex AI Studio. Quota and billing follow your Google Cloud account.\n\n"
+    elif provider == stt_providers.OPENAI:
+        text += "The chat bot uses the same key. To run GPT through Codex or your ChatGPT plan instead, use /openaiProvider.\n\n"
     text += (
         "This will select the provider after the key is saved."
         if switch
@@ -1534,6 +1679,9 @@ async def provider_callback_handler(event):
         await event.answer()
         await _show_provider_panel(event, edit=True, keys=action == "keys")
         return
+    if action.startswith("gpt:"):
+        await _choose_openai_backend(event, action.removeprefix("gpt:"))
+        return
     verb, _, provider = action.partition(":")
     if provider not in stt_providers.PROVIDERS or verb not in ("use", "key"):
         await event.answer(
@@ -1548,7 +1696,7 @@ async def provider_callback_handler(event):
             await event.answer()
             await antigravity_login.start(event)
             return
-    if verb == "key" or not get_provider_key(event.sender_id, provider):
+    if verb == "key" or not await _provider_ready(event, provider):
         await event.answer()
         await _start_key_setup(event, provider, switch=verb == "use")
         return
@@ -1568,7 +1716,7 @@ async def start_handler(event):
     user_id = event.sender_id
     if llm_db.is_awaiting_key(user_id):
         _cancel_key_setup(user_id)
-    if get_provider_key(user_id):
+    if await _provider_ready(event, get_provider_choice(user_id)):
         await _show_provider_panel(event, welcome=True)
     else:
         await _start_key_setup(event, get_provider_choice(user_id), switch=True)
@@ -1599,12 +1747,16 @@ Here's how to use me:
 4.  **In Other Chats:**
     Reply to a voice note, audio, video or image in any chat, even one I am not in, with a mention of me, and I post the transcript there. It uses your API key, and everyone in that chat sees it.
 5.  **Choose a Provider and Model:**
-    /provider switches providers; /model picks a model for that provider. Each provider remembers its own model choice. Auto falls back within the selected provider when a model is busy or unavailable; it never switches accounts. Both providers also offer 3.5 Transcribe: speech only, plain text; the newest Flash Lite reads the files it cannot hear, such as images.
+    /provider switches providers; /model picks a model for that provider. Each provider remembers its own model choice. Auto falls back within the selected provider when a model is busy or unavailable; it never switches accounts. Both Gemini providers also offer 3.5 Transcribe: speech only, plain text; the newest Flash Lite reads the files it cannot hear, such as images.
+6.  **GPT Astra:**
+    The OpenAI GPT provider transcribes with GPT Astra (GPT-6.3 Astra and newer hear audio). /openaiProvider chooses where it runs: your OpenAI key (shared with the chat bot), Codex if it is enabled for you, or your ChatGPT plan.
 **Available Commands:**
 - `/start`: Onboard and set up your API key.
 - `/help`: Shows this help message.
 - `/setGeminiKey [API_KEY]`: Sets or updates your Gemini API key.
 - `/setVertexKey [API_KEY]`: Sets or updates your Vertex AI Express-mode key.
+- `/setOpenAIKey [API_KEY]`: Sets or updates your OpenAI API key.
+- `/openaiProvider`: Chooses where GPT transcription runs.
 - `/provider`: Chooses the transcription provider and manages keys.
 - `/antigravity`: Switches to Google Antigravity for admins.
 - `/antigravity_login`: Connects Google for Chat, Transcribe, and Imagine.
@@ -1645,6 +1797,75 @@ async def set_vertex_key_handler(event):
     await _set_key_command(event, stt_providers.VERTEX)
 
 
+@borg.on(events.NewMessage(pattern=llm_db.api_key_command_pattern("openai")))
+async def set_openai_key_handler(event):
+    await _set_key_command(event, stt_providers.OPENAI)
+
+
+async def _openai_backend_panel(event):
+    """The text and buttons of the `/openaiProvider` menu."""
+    user_id = event.sender_id
+    current = get_openai_backend(user_id)
+    codex_access = await _codex_access(event)
+    text = (
+        "**Where GPT transcription runs**\n\n"
+        f"Now: {openai_providers.LABELS[current]}\n\n"
+        "Your OpenAI key is the one the chat bot uses (/setOpenAIKey). "
+        "A personal ChatGPT plan is connected in the chat bot with /ChatGPT_Login. "
+        "OpenRouter is not offered here: its audio input is untested."
+    )
+    buttons = []
+    for backend in stt_providers.OPENAI_BACKEND_CHOICES:
+        if backend == openai_providers.CODEX and not codex_access:
+            continue
+        marker = "✓ " if backend == current else ""
+        buttons.append(
+            [
+                _provider_button(
+                    user_id,
+                    f"{marker}{openai_providers.LABELS[backend]}",
+                    f"gpt:{backend}",
+                )
+            ]
+        )
+    return text, buttons
+
+
+async def _choose_openai_backend(event, backend: str) -> None:
+    if backend not in stt_providers.OPENAI_BACKEND_CHOICES or (
+        backend == openai_providers.CODEX and not await _codex_access(event)
+    ):
+        await event.answer("This option is not available to you.", alert=True)
+        return
+    try:
+        set_openai_backend(event.sender_id, backend)
+    except SttRequestError as exc:
+        await event.answer(str(exc), alert=True)
+        return
+    await event.answer(f"GPT runs on {openai_providers.LABELS[backend]}.")
+    text, buttons = await _openai_backend_panel(event)
+    try:
+        await event.edit(text, buttons=buttons, parse_mode="md", link_preview=False)
+    except errors.MessageNotModifiedError:
+        pass
+
+
+@borg.on(events.NewMessage(pattern=r"(?i)^/openaiProvider(?:@\w+)?\s*$"))
+async def openai_backend_handler(event):
+    if not await _require_private_setup(event):
+        return
+    _cancel_key_setup(event.sender_id)
+    text, buttons = await _openai_backend_panel(event)
+    await llm_util.send_info_message(
+        event,
+        text,
+        buttons=buttons,
+        parse_mode="md",
+        link_preview=False,
+        reply_to=False,
+    )
+
+
 MODEL_CALLBACK_PREFIX = "sttmodel_"
 MODEL_MENU_COLUMNS = 2
 
@@ -1653,6 +1874,13 @@ def _model_menu_title(provider: str = "gemini") -> str:
     spec = stt_providers.PROVIDERS[provider]
     if provider == stt_providers.ANTIGRAVITY:
         return "**Transcription model**\n\nAntigravity uses Gemini 3.8 Flash with your Google plan."
+    if provider == stt_providers.OPENAI:
+        return (
+            "**Transcription model**\n\n"
+            f"GPT Astra is now {stt_providers.gpt_label(GPT_ASTRA)}. It hears audio "
+            "and the sound of videos, and reads images, but does not see video. "
+            "Choose where it runs with /openaiProvider."
+        )
     auto = ", then ".join(
         stt_models.label_for(name) for name in spec.auto_models or STT_MODELS
     )
@@ -1785,7 +2013,7 @@ async def stop_stt_handler(event):
 )
 async def key_submission_handler(event):
     provider = llm_db.get_awaiting_service(event.sender_id)
-    if provider in (stt_providers.GEMINI, stt_providers.VERTEX):
+    if provider in (stt_providers.GEMINI, stt_providers.VERTEX, stt_providers.OPENAI):
         await _submit_provider_key(event, provider, event.text.strip())
 
 
@@ -2000,7 +2228,12 @@ async def guest_stt_handler(query):
         async def transcribe(*, cwd, event):
             nonlocal job_provider
             try:
-                job = prepare_stt_job(cwd, user_id=caller_id)
+                job = prepare_stt_job(
+                    cwd,
+                    user_id=caller_id,
+                    codex_access=job_provider == stt_providers.OPENAI
+                    and await _codex_access(request.event),
+                )
                 job_provider = job.provider
                 if job_provider == stt_providers.ANTIGRAVITY:
                     if note := _antigravity_stt_access_error(request.event):
