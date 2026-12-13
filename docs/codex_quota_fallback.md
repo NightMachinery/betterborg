@@ -146,14 +146,14 @@ instead. Specifically:
 - The "Switch back to Codex now" button on the panel.
 - Any explicit model choice: `/setModel`, `/setModelHere` (for a chat or a
   private topic), their menus and text flows, and an admin assigning a
-  default through `.codex-users`.
+  default through `/codexUsers`.
 - Automatically, if the stand-in's own API key stops working. Rather than
   prompting for a key the user never chose, the stand-in is dropped and the
   reason explained.
 
 ## The command
 
-`/codexStatus`, also reachable as `.codex-status`, opens the panel on demand
+`/codexStatus` opens the panel on demand
 and reports the account's live meters rather than guessing from the last
 failure. `/status` grows a stand-in line only while one is armed.
 

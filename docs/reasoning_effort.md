@@ -82,7 +82,7 @@ parameter is sent at all.
   could only be answered in private, so the user's next private message,
   whatever it said, became the group's model, and until then the prompt
   silenced their messages to the bot in the group.
-- The bot-admin `.codex-users` model panel uses the same menu state for a target
+- The bot-admin `/codexUsers` model panel uses the same menu state for a target
   user's personal model. It keeps full model IDs in that panel and appends only
   the levels supported by the selected model; changes are saved in the target's
   per-model `thinking_by_model` map.

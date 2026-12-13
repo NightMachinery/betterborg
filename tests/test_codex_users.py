@@ -2040,11 +2040,11 @@ class CodexUsersTests(unittest.TestCase):
             send.assert_not_awaited()
 
     def test_command_routing(self):
-        self.assertTrue(llm_chat._is_known_command(".codex-users"))
-        self.assertTrue(llm_chat._is_known_command(".codex-users 123 model"))
+        self.assertTrue(llm_chat._is_known_command("/codexUsers"))
+        self.assertTrue(llm_chat._is_known_command("/codexUsers 123 model"))
         with patch.object(llm_chat, "BOT_USERNAME", "@BetterBot"):
-            self.assertTrue(llm_chat._is_known_command(".codex-users@BetterBot 123"))
-        for text in (".codex-users", ".codex-users 123", "/unknown-command"):
+            self.assertTrue(llm_chat._is_known_command("/codexUsers@BetterBot 123"))
+        for text in ("/codexUsers", "/codexUsers 123", "/unknown-command"):
             event = SimpleNamespace(is_private=True, text=text)
             self.assertFalse(llm_chat._is_pending_input_message(event, awaiting=True))
         event = SimpleNamespace(is_private=True, text="provider/custom")

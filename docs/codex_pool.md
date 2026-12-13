@@ -12,7 +12,7 @@ Code: `uniborg/codex_pool.py` (the accounts), `codex_util.stream_codex_response`
 ## Adding an account
 
 A bot admin sends `/Codex_Login` in the chat bot's private chat (or taps
-**➕ Add account** under `.codex-accounts`). The bot answers with a sign-in
+**➕ Add account** under `/codexAccounts`). The bot answers with a sign-in
 button and a one-time code. Open the button, sign in to the ChatGPT account
 to add, enter the code within 15 minutes, and the bot confirms which account
 joined. If OpenAI refuses the code, enable device-code authorization in the
@@ -27,7 +27,7 @@ own personal plan, as described in [OpenAI provider](openai_provider.md).
 
 ## Managing the pool
 
-`.codex-accounts` (admins, private chat) lists the accounts in the order they
+`/codexAccounts` (admins, private chat) lists the accounts in the order they
 are tried. The one requests use now is marked ▶. Each line shows the account's
 email and plan, its primary usage meter, and, for an account known to be over
 its limit, when it frees up. The buttons:
