@@ -362,7 +362,7 @@ Telegram user IDs and the optional =MAGIC_ADMINS= sentinel. See
 Connection failures report a specific network diagnosis and exception types;
 see [[file:docs/codex_errors.md][Codex network errors]] for troubleshooting.
 The =codex_users= roster stores names and separate Codex/image access flags.
-Bot admins can use =.codex-users= to toggle those grants and manage personal
+Bot admins can use =/codexUsers= to toggle those grants and manage personal
 default models and per-model reasoning effort. Its compact overview omits
 unknown Telegram profile/contact fields and shows configured personal API-key
 provider names without exposing key values.
@@ -380,7 +380,7 @@ the bot. New users start with Codex and images off; their saved model is preserv
 In groups, reply to the add-user prompt. Roster controls require the caller to
 be a bot admin, independently of trusted-chat model grants.
 Disabled users remain listed; configured trusted-chat access
-still applies. Use =.codex-users <user-id> <model-id>= to set a default
+still applies. Use =/codexUsers <user-id> <model-id>= to set a default
 immediately. If Codex is unavailable, ordinary messages fall back to Gemini
 Flash with a notice, preserving the saved default.
 When the shared account's allowance runs out, the quota panel offers a one-tap

@@ -70,7 +70,7 @@ BOT_COMMANDS = [
     {"command": "settings", "description": "Configure transcription output"},
     {"command": "stop", "description": "Stop a transcription, or all yours privately"},
 ]
-KNOWN_STRICT_COMMANDS = {".rot"}  # Undocumented admin-only command; do not add to help.
+KNOWN_STRICT_COMMANDS = {"/rotatekeys"}  # Undocumented admin-only command; do not add to help.
 
 # Antigravity remains restricted to explicitly allowlisted Telegram user IDs.
 ANTIGRAVITY_STT_GROUPS = True
@@ -1768,7 +1768,7 @@ Here's how to use me:
 
 
 @borg.on(
-    events.NewMessage(func=lambda e: e.text and e.text.strip() in KNOWN_STRICT_COMMANDS)
+    events.NewMessage(func=lambda e: e.text and e.text.strip().lower() in KNOWN_STRICT_COMMANDS)
 )
 async def rotate_keys_handler(event):
     """Toggle Gemini API key rotation (admin-only, undocumented)."""

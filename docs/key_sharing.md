@@ -59,7 +59,7 @@ drawn is refused rather than misapplied. A source not in your saved order (a
 share made later) goes after the saved ones. Viewing the panel does not
 advance Gemini key rotation.
 
-A bot admin opens any user's panel with `.keys <user-id>`, and can reorder,
+A bot admin opens any user's panel with `/keys <user-id>`, and can reorder,
 toggle and revoke there as the user could. The admin view also sets the user's
 OpenAI and Gemini providers.
 
@@ -67,7 +67,7 @@ OpenAI and Gemini providers.
 
 A bot admin can share their OpenAI key with every Codex user (the people their
 Codex subscription is shared with): **Share my OpenAI key** on the
-`.codex-users` list. It is off until switched on, needs the admin's own OpenAI
+`/codexUsers` list. It is off until switched on, needs the admin's own OpenAI
 key, and covers one admin at a time (a second admin switching it on takes it
 over). Each user's detail panel has an override, **OpenAI share**: follow Codex
 access (the default), always on, or always off. The share appears in the chain
@@ -95,7 +95,7 @@ user's own key are not recorded.
 
 - `/keys` shows the owner who else used their keys in the last 30 days, per
   user and service.
-- The `.codex-users` detail panel shows the admin a user's last 30 days on
+- The `/codexUsers` detail panel shows the admin a user's last 30 days on
   Codex and on others' keys.
 
 Codex and the OpenAI API report tokens, so their rows carry token counts and an

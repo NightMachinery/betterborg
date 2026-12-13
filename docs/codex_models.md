@@ -71,7 +71,7 @@ group-settings privileges.
 
 ### Managing access and defaults
 
-Bot admins can use `.codex-users` to browse configured non-admin users. Disabled
+Bot admins can use `/codexUsers` to browse configured non-admin users. Disabled
 users stay in the menu. Legacy numeric IDs from either policy array are also
 included, but `MAGIC_ADMINS` itself does not add users. The paginated list uses
 separate bullet groups for each user, showing configured labels, Telegram display
@@ -99,15 +99,15 @@ bots cannot initiate that dialog. This read-only scan is capped, sends nothing,
 and leaves absent or unavailable results unknown. See
 [metadata storage](llm_user_metadata.md).
 
-- `.codex-users`: browse the list and select a user.
-- `.codex-users <user-id>`: inspect access and the saved default, toggle the
+- `/codexUsers`: browse the list and select a user.
+- `/codexUsers <user-id>`: inspect access and the saved default, toggle the
   personal Codex or image grant, or open the model/effort picker. **OpenAI
   share** cycles the user's admin-share override (follows Codex grant, always
   on, always off), and **Keys / providers** opens their `/keys` panel with
   their OpenAI and Gemini providers ([key_sharing.md](key_sharing.md)).
 - **Share my OpenAI key** on the list shares the pressing admin's OpenAI key
   with every Codex user, or stops sharing it.
-- `.codex-users <user-id> <model-id>`: immediately save a specific model as
+- `/codexUsers <user-id> <model-id>`: immediately save a specific model as
   that user's personal default, including custom model IDs.
 
 Choose **Add user**, then **Choose user** in a private chat. Telegram opens its
@@ -179,8 +179,7 @@ from there. Only if the Reserve is unavailable or also spent does the bot show
 a quota panel offering a temporary stand-in model from another provider.
 
 The stand-in is per-user and opt-in, applies to saved defaults only, expires by
-itself at the reset, and never rewrites saved settings. `/codexStatus` (also
-`.codex-status`) reports the account's live meters and controls the stand-in.
+itself at the reset, and never rewrites saved settings. `/codexStatus` reports the account's live meters and controls the stand-in.
 See [Codex quota fallback](codex_quota_fallback.md).
 
 ### When access is disabled

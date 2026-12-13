@@ -112,14 +112,14 @@ class GroupUsernameTests(unittest.TestCase):
             self.assertEqual(plugin.strip_leading_bot_username(text), text)
 
     def test_commands_to_aliases_do_not_enter_the_conversation_handler(self):
-        for text in ("/status@ChatTestAI", "/help@ChatTestGPT", "@ChatTestAI /status", ".codex-users@ChatTestAI list"):
+        for text in ("/status@ChatTestAI", "/help@ChatTestGPT", "@ChatTestAI /status", "/codexUsers@ChatTestAI list"):
             with self.subTest(text=text):
                 self.assertTrue(plugin._is_known_command(text))
                 self.assertFalse(self.valid(text))
 
     def test_registered_command_patterns_accept_all_active_aliases_only(self):
         plugin.register_handlers()
-        for command in ("/status", "/help", "/stop", "/setgeminikey", ".codex-users"):
+        for command in ("/status", "/help", "/stop", "/setgeminikey", "/codexUsers", "/codexAccounts", "/rotateKeys"):
             command_handlers = [
                 builder for builder, handler in self.borg.handlers
                 if isinstance(builder, events.NewMessage) and builder.pattern

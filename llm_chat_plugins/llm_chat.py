@@ -1188,9 +1188,11 @@ BOT_COMMANDS = [
     },
 ]
 # This command is intentionally omitted from Telegram's public command list.
-CODEX_USERS_COMMAND = ".codex-users"
+CODEX_USERS_COMMAND = "/codexUsers"
 #: The admins' panel of the shared Codex pool (`codex_pool`), also unlisted.
-CODEX_ACCOUNTS_COMMAND = ".codex-accounts"
+CODEX_ACCOUNTS_COMMAND = "/codexAccounts"
+#: Toggles Gemini key rotation for its sender; undocumented, also unlisted.
+ROTATE_KEYS_COMMAND = "/rotateKeys"
 # Create a set of command strings (e.g., {"/start", "/help"}) for efficient lookup
 KNOWN_COMMAND_SET = {f"/{cmd['command']}".lower() for cmd in BOT_COMMANDS} | {
     "/codex_login_fa", "/chatgpt_preview_login", "/chatgpt_preview_login_fa",
@@ -1201,7 +1203,6 @@ KNOWN_STRICT_COMMANDS = {
     #: allow single dot for simply bookmarking a message
     ##
     "..",
-    ".rot",  # Undocumented admin-only command; do not add to help.
     ".tgcaps",  # _core's admin-only capability report.
     CODEX_USERS_COMMAND,
     CODEX_ACCOUNTS_COMMAND,
@@ -4868,10 +4869,14 @@ def _is_known_command(text: str, *, strip_bot_username: bool = True) -> bool:
     base, separator, name = command.rpartition("@")
     if separator and name in {n.lower() for n in _bot_usernames()}:
         command = base
-    return command in KNOWN_COMMAND_SET or command in (
-        CODEX_USERS_COMMAND,
-        CODEX_ACCOUNTS_COMMAND,
-    )
+    return command in KNOWN_COMMAND_SET or command in {
+        unlisted.lower()
+        for unlisted in (
+            CODEX_USERS_COMMAND,
+            CODEX_ACCOUNTS_COMMAND,
+            ROTATE_KEYS_COMMAND,
+        )
+    }
 
 
 def _is_pending_input_message(event, *, awaiting: bool) -> bool:
@@ -7302,19 +7307,19 @@ def register_handlers():
     )(help_handler)
     borg.on(
         events.NewMessage(
-            pattern=rf"(?i)^\.codex-users{bot_username_suffix_re}(?:\s+([\s\S]+))?\s*$"
+            pattern=rf"(?i)^/codexusers{bot_username_suffix_re}(?:\s+([\s\S]+))?\s*$"
         )
     )(codex_users_handler)
     borg.on(
         events.NewMessage(
-            pattern=rf"(?i)^\.codex-accounts{bot_username_suffix_re}\s*$",
+            pattern=rf"(?i)^/codexaccounts{bot_username_suffix_re}\s*$",
             func=lambda e: e.is_private and not e.out,
         )
     )(codex_accounts_handler)
     #: Not private-only: a stand-in armed in a group has to be cancellable there.
     borg.on(
         events.NewMessage(
-            pattern=rf"(?i)^(?:/codexstatus|\.codex-status){bot_username_suffix_re}\s*$"
+            pattern=rf"(?i)^/codexstatus{bot_username_suffix_re}\s*$"
         )
     )(codex_status_handler)
     borg.on(
@@ -7323,7 +7328,7 @@ def register_handlers():
             func=lambda e: e.is_private,
         )
     )(help_magics_handler)
-    borg.on(events.NewMessage(pattern=rf"(?i)^\.rot\s*$"))(rotate_keys_handler)
+    borg.on(events.NewMessage(pattern=rf"(?i)^/rotatekeys{bot_username_suffix_re}\s*$"))(rotate_keys_handler)
     borg.on(
         events.NewMessage(
             pattern=rf"(?i)^/status{bot_username_suffix_re}\s*$",
@@ -7428,7 +7433,7 @@ def register_handlers():
     )(keys_handler)
     borg.on(
         events.NewMessage(
-            pattern=rf"(?i)^\.keys{bot_username_suffix_re}\s+(\d+)\s*$",
+            pattern=rf"(?i)^/keys{bot_username_suffix_re}\s+(\d+)\s*$",
         )
     )(admin_keys_handler)
     borg.on(
@@ -7775,8 +7780,8 @@ async def help_handler(event):
         event, config
     )
     admin_help = (
-        "\n- `.codex-users`: Manage configured users' Codex/image access and personal defaults."
-        "\n- `.codex-accounts`: The shared Codex pool: add accounts (or /Codex_Login), "
+        "\n- /codexUsers: Manage configured users' Codex/image access and personal defaults."
+        "\n- /codexAccounts: The shared Codex pool: add accounts (or /Codex_Login), "
         "reorder or remove them."
         if await util.isAdmin(event)
         else ""
@@ -8999,7 +9004,7 @@ def _codex_meter_text(meter) -> str:
 
 
 async def _codex_accounts_panel(*, confirm: Optional[str] = None):
-    """The text and buttons of `.codex-accounts`; CONFIRM asks to remove one."""
+    """The text and buttons of `/codexAccounts`; CONFIRM asks to remove one."""
     accounts = codex_pool.accounts()
     active = await codex_pool.active()
     usages = await asyncio.gather(
@@ -9446,7 +9451,7 @@ async def keys_handler(event):
 
 
 async def admin_keys_handler(event):
-    """.keys <user-id>: a bot admin opens another user's /keys panel."""
+    """/keys <user-id>: a bot admin opens another user's /keys panel."""
     if not await _codex_users_admin(event):
         await send_info_message(event, ADMIN_ONLY_COMMAND_IGNORED, parse_mode=None)
         return
@@ -10310,7 +10315,7 @@ def _codex_users_user_buttons(users, page: int, *, pages=None, extra_buttons=())
 
 
 def _admin_share_button(viewer_id: int):
-    """The `.codex-users` switch for sharing VIEWER_ID's OpenAI key with Codex users."""
+    """The `/codexUsers` switch for sharing VIEWER_ID's OpenAI key with Codex users."""
     policy = key_sharing.admin_share_policy("openai")
     if policy is None or not policy.enabled:
         label = "🔑 Share my OpenAI key: off"
@@ -10948,7 +10953,7 @@ async def codex_users_handler(event):
         target_id = int(parts[0])
     except ValueError:
         await send_info_message(
-            event, "Use .codex-users <numeric-user-id> [model-id].", parse_mode=None
+            event, f"Use {CODEX_USERS_COMMAND} <numeric-user-id> [model-id].", parse_mode=None
         )
         return
     config = llm_chat_config.load_config()
