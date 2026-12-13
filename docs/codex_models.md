@@ -170,8 +170,10 @@ trusted-chat rules still apply to model and image access independently.
 
 ### When the shared account hits its usage limit
 
-The account's allowance is shared by every Codex user, so it runs out for
-everyone at once. A request that hits it is retried automatically on the Luna
+The pool's allowance is shared by every Codex user. A request that hits one
+account's limit moves to the next account in the pool
+([Shared Codex accounts](codex_pool.md)). When every account is spent, it is
+retried automatically on the Luna
 Reserve, which is metered separately, and the reply says when an answer came
 from there. Only if the Reserve is unavailable or also spent does the bot show
 a quota panel offering a temporary stand-in model from another provider.
@@ -200,12 +202,12 @@ authorization snapshot; toggles affect subsequent requests.
 
 - Install `requirements.txt` in the same Python environment that runs
   `stdborg.py`.
-- Run `codex login` for that runtime user so `~/.codex/auth.json` contains
-  ChatGPT OAuth credentials.
+- Have a bot admin send `/Codex_Login` in the chat bot's private chat to add
+  a ChatGPT account to the shared pool. Add several to rotate between them
+  when one runs out. See [Shared Codex accounts](codex_pool.md).
 
-The integration depends on the published `llm-openai-via-codex` pip package for
-Codex OAuth token borrowing and refresh. Betterborg only owns the Telegram
-message conversion, access checks, and streaming response handling.
+The bot does not read the host's `~/.codex/auth.json`, so the Codex CLI need
+not be installed or logged in.
 
 ## Availability
 
