@@ -351,6 +351,9 @@ class ChatGPTQuickstartTests(unittest.IsolatedAsyncioTestCase):
         complete.assert_awaited_once_with(login)
         select.assert_called_once_with(USER_ID, openai_providers.CHATGPT_PLAN)
         self.assertIn(login.user_code, send.await_args.args[1])
+        self.assertIn(
+            f"<code>{plugin.codex_device.DEVICE_URL}</code>", send.await_args.args[1]
+        )
         url = plugin.tg_compat.button_url(send.await_args.kwargs["buttons"][0][0])
         self.assertEqual(url, plugin.codex_device.DEVICE_URL)
         card.edit.assert_awaited_once()
