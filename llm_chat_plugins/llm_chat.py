@@ -10962,7 +10962,11 @@ async def codex_users_handler(event):
         await _show_codex_user_detail(event, target_id)
         return
     model_id = parts[1].strip()
-    if not model_id or _is_admin_only_model(model_id):
+    if (
+        not model_id
+        or _is_admin_only_model(model_id)
+        or llm_models.is_retired_model(model_id)
+    ):
         await send_info_message(
             event, "That model cannot be assigned to this user.", parse_mode=None
         )
