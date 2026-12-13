@@ -1,9 +1,14 @@
-"""Codex device authorization over HTTPS, with one connection per Telegram user."""
+"""Codex device authorization over HTTPS.
+
+A login links one Telegram user's personal ChatGPT plan, or, for an admin,
+adds an account to the shared Codex pool (`codex_pool`).
+"""
 
 import asyncio
 from dataclasses import dataclass
 import re
 import time
+from typing import Optional
 import uuid
 
 import httpx
@@ -31,6 +36,8 @@ class DeviceLogin:
     interval: int
     previous: dict
     deadline: float
+    #: Adds the account to the shared Codex pool instead of linking a plan.
+    pool: bool = False
 
 
 def _value(data, name, limit=16384):
@@ -51,9 +58,12 @@ def _response(response):
     return value
 
 
-async def start(user_id):
-    path = chatgpt_plan._path(user_id)
-    previous = await asyncio.to_thread(chatgpt_plan._read, path)
+async def start(user_id, *, pool=False):
+    previous = (
+        None
+        if pool
+        else await asyncio.to_thread(chatgpt_plan._read, chatgpt_plan._path(user_id))
+    )
     async with httpx.AsyncClient(timeout=15) as client:
         try:
             response = await client.post(f"{DEVICE_API}/usercode", json={"client_id": CLIENT_ID})
@@ -70,6 +80,7 @@ async def start(user_id):
     return DeviceLogin(
         user_id, code, _value(data, "device_auth_id", limit=1024), max(2, interval),
         chatgpt_plan._connection_identity(previous), time.monotonic() + LOGIN_TIMEOUT,
+        pool,
     )
 
 
@@ -98,14 +109,24 @@ async def complete(login):
         raise chatgpt_plan.PlanError("OpenAI sign-in is temporarily unavailable.") from None
     save = asyncio.create_task(asyncio.to_thread(_save, login, payload))
     try:
-        await asyncio.shield(save)
+        return await asyncio.shield(save)
     except asyncio.CancelledError:
         # Wait for the interprocess write before a caller unlinks the record.
         await asyncio.gather(save, return_exceptions=True)
         raise
 
 
-def _verified_account(payload):
+@dataclass(frozen=True)
+class AccountClaims:
+    """Who a Codex login belongs to, from its verified ID token."""
+
+    subject: str
+    account_id: str
+    email: Optional[str] = None
+    plan_type: Optional[str] = None
+
+
+def verified_claims(payload) -> AccountClaims:
     try:
         claims = chatgpt_plan._verified_id_claims(_value(payload, "id_token"), CLIENT_ID)
         subject = _value(claims, "sub", limit=256)
@@ -115,7 +136,19 @@ def _verified_account(payload):
             raise ValueError
     except (httpx.HTTPError, KeyError, AttributeError, ValueError):
         raise chatgpt_plan.PlanError("OpenAI account verification failed.") from None
-    return subject, account
+    email = claims.get("email")
+    plan_type = provider_claims.get("chatgpt_plan_type")
+    return AccountClaims(
+        subject,
+        account,
+        email if isinstance(email, str) and len(email) <= 320 else None,
+        plan_type if isinstance(plan_type, str) and len(plan_type) <= 64 else None,
+    )
+
+
+def _verified_account(payload):
+    claims = verified_claims(payload)
+    return claims.subject, claims.account_id
 
 
 def _record(payload, previous):
@@ -136,6 +169,10 @@ def _record(payload, previous):
 
 
 def _save(login, payload):
+    if login.pool:
+        from uniborg import codex_pool
+
+        return codex_pool.add(owner_id=login.user_id, payload=payload)
     subject, account = _verified_account(payload)
     path = chatgpt_plan._path(login.user_id)
     with chatgpt_plan._locked(path):

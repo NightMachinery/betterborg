@@ -1,5 +1,6 @@
 import asyncio
 import ast
+import dataclasses
 import base64
 import binascii
 import hashlib
@@ -20,7 +21,7 @@ import openai
 from PIL import Image
 
 from uniborg import prompts
-from uniborg import chatgpt_plan, codex_aliases, codex_device, openai_providers, stream_driver, util
+from uniborg import chatgpt_plan, codex_aliases, codex_device, codex_pool, openai_providers, stream_driver, util
 from uniborg.constants import OPENAI_CODEX_LUNA_RESERVE
 
 CODEX_MODEL_PREFIX = "openai-codex/"
@@ -428,14 +429,22 @@ def _usage_from_payload(payload) -> Optional[CodexUsage]:
     )
 
 
-async def fetch_codex_usage(*, timeout: float = 20.0) -> Optional[CodexUsage]:
-    """Read the account's rate-limit meters, or None when unavailable.
+async def fetch_codex_usage(
+    *, timeout: float = 20.0, account_id: Optional[str] = None
+) -> Optional[CodexUsage]:
+    """Read a pool account's rate-limit meters, or None when unavailable.
 
+    ACCOUNT_ID defaults to the account requests use now (`codex_pool.active`).
     Used by status surfaces only, never on the request path. Never raises: a
     status panel must still render when this lookup fails.
     """
     try:
-        token, headers, _ = await asyncio.to_thread(_get_codex_auth)
+        if account_id is None:
+            account = await codex_pool.active()
+            if account is None:
+                return None
+            account_id = account.account_id
+        token, headers, _ = await asyncio.to_thread(_get_codex_auth, account_id)
         request_headers = dict(headers)
         request_headers["Authorization"] = f"Bearer {token}"
         request_headers[CODEX_RESERVE_HEADER] = "1"
@@ -594,30 +603,29 @@ def codex_prompt_cache_key(*, model: str, chat_id=None, user_id=None) -> str:
     return "bb-codex-" + hashlib.sha256(raw_key.encode("utf-8")).hexdigest()[:32]
 
 
-def _get_codex_auth():
-    try:
-        from llm_openai_via_codex import CODEX_BASE_URL, borrow_codex_key
-    except ImportError as e:
-        raise RuntimeError(
-            "Missing dependency: llm-openai-via-codex. Install requirements.txt in "
-            "the bot runtime environment."
-        ) from e
-
-    token, account_id = borrow_codex_key()
-    headers = {}
-    if account_id:
-        headers["ChatGPT-Account-ID"] = account_id
-    return token, headers, CODEX_BASE_URL
+def _get_codex_auth(account_id: str):
+    """The token, headers and base URL of the pool account ACCOUNT_ID."""
+    token, account = codex_pool.credentials(account_id)
+    return token, {"ChatGPT-Account-ID": account}, codex_device.BACKEND_URL
 
 
 #: The catalog's models can depend on the client version; this is the one
-#: `llm-openai-via-codex` sends.
+#: the `llm-openai-via-codex` package sent when the bot used it.
 CODEX_CATALOG_CLIENT_VERSION = "1.0.0"
 
 
 async def fetch_codex_catalog(*, timeout: float = 30.0) -> list:
-    """The backend's model catalog (docs/codex_models.md): a list of dicts."""
-    token, headers, base_url = await asyncio.to_thread(_get_codex_auth)
+    """The backend's model catalog (docs/codex_models.md): a list of dicts.
+
+    Read with the pool account requests use now, or the first one when all
+    are spent: the catalog does not count against the usage limit.
+    """
+    account = await codex_pool.active() or next(iter(codex_pool.accounts()), None)
+    if account is None:
+        raise RuntimeError(codex_pool.NO_ACCOUNT)
+    token, headers, base_url = await asyncio.to_thread(
+        _get_codex_auth, account.account_id
+    )
     async with httpx.AsyncClient(timeout=timeout) as client:
         response = await client.get(
             f"{base_url}/models",
@@ -661,8 +669,10 @@ async def _create_async_client(
     api_key: Optional[str] = None,
     plan_token: Optional[str] = None,
     plan_account_id: Optional[str] = None,
+    codex_account: Optional[str] = None,
 ) -> openai.AsyncOpenAI:
-    """A Codex client, or with API_KEY one for the public OpenAI API."""
+    """A client for the pool's CODEX_ACCOUNT, or with API_KEY one for the
+    public OpenAI API."""
     if plan_account_id is not None:
         if not plan_token:
             raise chatgpt_plan.PlanError(codex_device.CONNECT_NEEDED)
@@ -676,7 +686,11 @@ async def _create_async_client(
     elif api_key is not None:
         kwargs = {"api_key": api_key}
     else:
-        token, headers, base_url = await asyncio.to_thread(_get_codex_auth)
+        if codex_account is None:
+            raise chatgpt_plan.PlanError(codex_pool.NO_ACCOUNT)
+        token, headers, base_url = await asyncio.to_thread(
+            _get_codex_auth, codex_account
+        )
         kwargs = {
             "api_key": token,
             "base_url": base_url,
@@ -779,7 +793,78 @@ def messages_to_codex(messages: list[dict]) -> tuple[str, list[dict]]:
     return "\n\n".join(instructions), codex_messages
 
 
-async def stream_codex_response(
+async def stream_codex_response(**kwargs) -> CodexResponse:
+    """One Responses request; see `_stream_codex_response` for the arguments.
+
+    Without API_KEY or a personal plan token, it runs on the shared Codex
+    pool: on the account `codex_pool.active` picks, and on the next one when
+    the backend says that one is over its usage limit before anything was
+    produced. That account is remembered as spent until its reset. When
+    every account is spent, the last error is raised with the earliest reset
+    as its deadline. The Luna Reserve is a meter of its own, so a limit there
+    neither marks the account spent nor moves on.
+    """
+    if openai_providers.is_chatgpt_plan_model(kwargs["model"]) or any(
+        kwargs.get(name) is not None
+        for name in ("api_key", "plan_token", "plan_account_id")
+    ):
+        return await _stream_codex_response(**kwargs)
+    rotate = not is_luna_reserve_model(kwargs["model"])
+    tried = []
+    last_error = None
+    while True:
+        account = await codex_pool.active(exclude=tried)
+        if account is None:
+            break
+        try:
+            return await _stream_codex_response(
+                **kwargs, codex_account=account.account_id
+            )
+        except CodexStreamError as exc:
+            if exc.response.text or exc.response.has_image:
+                raise
+            if _login_lapsed(exc):
+                logger.warning(
+                    "The Codex login of %s has lapsed; trying the next account.",
+                    account.label,
+                )
+            elif rotate and exc.usage_limit is not None:
+                await codex_pool.mark_spent(
+                    account.account_id, exc.usage_limit.resets_at
+                )
+                logger.warning(
+                    "Codex account %s is over its usage limit; trying the next one.",
+                    account.label,
+                )
+            else:
+                raise
+            tried.append(account.account_id)
+            last_error = exc
+    if last_error is None:
+        if not codex_pool.accounts():
+            raise CodexStreamError(codex_pool.NO_ACCOUNT, CodexResponse(text=""))
+        last_error = CodexStreamError(
+            "Every shared Codex account is over its usage limit.",
+            CodexResponse(text=""),
+            usage_limit=CodexUsageLimit(),
+        )
+    reset = await codex_pool.earliest_reset()
+    if reset is not None and last_error.usage_limit is not None:
+        last_error.usage_limit = dataclasses.replace(
+            last_error.usage_limit, resets_at=reset
+        )
+    raise last_error
+
+
+def _login_lapsed(exc: CodexStreamError) -> bool:
+    """EXC says its pool account's login no longer works."""
+    cause = exc.__cause__
+    return isinstance(cause, chatgpt_plan.PlanError) or (
+        getattr(cause, "status_code", None) == 401
+    )
+
+
+async def _stream_codex_response(
     *,
     event,
     response_message,
@@ -794,11 +879,13 @@ async def stream_codex_response(
     api_key: Optional[str] = None,
     plan_token: Optional[str] = None,
     plan_account_id: Optional[str] = None,
+    codex_account: Optional[str] = None,
 ) -> CodexResponse:
     """Deliver images serially; callback success means Telegram accepted the image.
 
     API_KEY and preview PLAN_TOKEN authenticate to the public Responses API.
-    A PLAN_ACCOUNT_ID routes a personal token to the Codex backend.
+    A PLAN_ACCOUNT_ID routes a personal token to the Codex backend, and a
+    CODEX_ACCOUNT the shared pool's account.
 
     Callback failures stop this request without retrying generation. Cancellation
     propagates after resource cleanup; already-delivered images remain intact.
@@ -895,7 +982,9 @@ async def stream_codex_response(
                 max_retries=0, plan_token=plan_token, plan_account_id=plan_account_id
             )
         elif plan_token is None:
-            client = await _create_async_client(max_retries=max_retries, api_key=api_key)
+            client = await _create_async_client(
+                max_retries=max_retries, api_key=api_key, codex_account=codex_account
+            )
         else:
             payload_bytes = len(json.dumps(kwargs, ensure_ascii=False).encode())
             if payload_bytes > chatgpt_plan.CONTEXT_BYTES:
