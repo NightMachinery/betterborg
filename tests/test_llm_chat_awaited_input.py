@@ -548,7 +548,7 @@ class ChatHandlerInterceptTests(_IsolatedStateTest):
     def setUp(self):
         super().setUp()
         enter = self.stack.enter_context
-        enter(patch.object(plugin, "_is_unreadable_rich_message", return_value=True))
+        enter(patch.object(plugin, "_is_rich_without_plain_text", return_value=True))
         self.info = enter(patch.object(plugin, "send_info_message", new=AsyncMock()))
 
     def reached_past_intercept(self, event) -> bool:
