@@ -7651,14 +7651,15 @@ def register_handlers():
     # Other Event Handlers
     borg.on(events.CallbackQuery())(callback_handler)
 
+    borg.on(events.NewMessage(func=_is_chatgpt_login_callback))(chatgpt_login_callback_handler)
+    antigravity_login.register(borg)
+
     # ReverseList dispatches the most recently registered handler first.  Keep
     # these last so contact observation runs first, then consumes only matching
     # add-user input before ordinary commands and pending-input handlers.
     borg.on(CodexUserRequestedPeer())(codex_user_requested_peer_handler)
     borg.on(events.NewMessage())(codex_user_add_input_handler)
     borg.on(events.NewMessage())(observe_incoming_user_profile)
-    borg.on(events.NewMessage(func=_is_chatgpt_login_callback))(chatgpt_login_callback_handler)
-    antigravity_login.register(borg)
 
     print("LLM_Chat: All event handlers registered.")
 
