@@ -109,8 +109,10 @@ restart agrees (a process without Redis remembers in memory):
 - An OpenAI key that answered `insufficient_quota` (no credit left, not an
   ordinary rate limit), keyed by a hash of the key, for 72 hours. Everyone who
   uses that key, directly or shared, skips it together.
-- That the Codex account is over its usage limit, until its reset. The Luna
-  Reserve has its own meter and does not count.
+- That Codex is over its usage limit, until its reset: that is, every
+  account of the shared pool is, and the reset is the earliest among them
+  ([Shared Codex accounts](codex_pool.md)). Each pool account's own limit is
+  kept the same way. The Luna Reserve has its own meter and does not count.
 
 Only the auto providers consult the memory when choosing a backend. If every
 OpenAI key is marked spent and Codex is spent too, the key is tried anyway: the

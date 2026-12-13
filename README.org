@@ -351,8 +351,10 @@ all of its messages; the reaction-only bulk command is available separately. See
 ** Codex models
 =llm_chat= can answer GPT Sol and GPT Astra on Codex
 (=openai-codex/gpt-sol-latest=, =openai-codex/gpt-astra-latest=, which follow
-Codex's catalog) for users whose =/openaiProvider= picks Codex, using the
-published =llm-openai-via-codex= package and local Codex OAuth credentials. Access is configured in
+Codex's catalog) for users whose =/openaiProvider= picks Codex. The shared
+Codex is a pool of ChatGPT accounts that admins add with =/Codex_Login=; requests
+move to the next account when one runs out (see
+[[file:docs/codex_pool.md][docs/codex_pool.md]]). Access is configured in
 =~/.borg/llm_chat_config.json5= (or =LLM_CHAT_CONFIG_PATH=) using numeric
 Telegram user IDs and the optional =MAGIC_ADMINS= sentinel. See
 [[file:docs/codex_models.md][docs/codex_models.md]] and
