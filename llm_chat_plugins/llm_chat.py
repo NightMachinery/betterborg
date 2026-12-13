@@ -8932,7 +8932,11 @@ async def _start_codex_device_login(event, language):
             login = await codex_device.start(user_id, pool=pool)
             button = tg_compat.url_button(strings["sign_in"], codex_device.DEVICE_URL)
             steps = CODEX_POOL_DEVICE_STEPS if pool else strings["device_steps"]
-            text = f"{steps}\n\n<code>{login.user_code}</code>"
+            #: The URL as text too, so it can be copied with a tap.
+            text = (
+                f"{steps}\n\n<code>{html.escape(codex_device.DEVICE_URL)}</code>"
+                f"\n\n<code>{login.user_code}</code>"
+            )
             card = await send_info_message(
                 event, text, parse_mode="html", buttons=[[button]], link_preview=False
             )
