@@ -5297,15 +5297,18 @@ def get_model_capabilities(model: str) -> Dict[str, bool]:
         "image_generation": False,
     }
     if openai_providers.is_chatgpt_plan_model(model):
+        #: Images and audio need a device-linked plan (`_plan_capabilities`).
         return capabilities
     if (
         codex_util.is_codex_model(model)
         or openai_providers.is_openai_api_model(model)
         or openai_providers.is_neutral_gpt(model)
     ):
-        #: Every backend of the GPT families takes text and images, no audio
-        #: (OpenRouter's catalog, which mirrors OpenAI's, checked 2026-11-01).
+        #: Every backend of the GPT families takes text and images. Audio is
+        #: sent only through the Responses API, to a model that hears it;
+        #: OpenRouter's audio path is untested, so it gets none.
         capabilities["vision"] = True
+        capabilities["audio_input"] = codex_util.hears_audio(model)
         return capabilities
     try:
         capabilities["vision"] = litellm.supports_vision(model)
@@ -5352,6 +5355,25 @@ def get_model_capabilities(model: str) -> Dict[str, bool]:
         capabilities["pdf_input"] = False
 
     capabilities["image_generation"] = is_image_generation_model(model)
+    return capabilities
+
+
+def _plan_capabilities(
+    capabilities: Dict[str, bool], *, model: str, user_id: int
+) -> Dict[str, bool]:
+    """CAPABILITIES of the ChatGPT plan MODEL for USER_ID.
+
+    Only a device-linked plan reaches the Codex backend, which takes images,
+    and audio for a model that hears it.
+    """
+    if openai_providers.is_chatgpt_plan_model(model) and chatgpt_plan.device_linked(
+        user_id
+    ):
+        capabilities = {
+            **capabilities,
+            "vision": True,
+            "audio_input": codex_util.hears_audio(model),
+        }
     return capabilities
 
 
@@ -6061,6 +6083,24 @@ async def _process_media_file(
                     "file": {
                         "file_id": f"data:{mime_type};base64,{content}",
                         "format": "application/pdf",
+                    },
+                }
+            elif media_type == "audio" and codex_util.is_responses_model(model_in_use):
+                try:
+                    audio = await codex_util.responses_audio(
+                        base64.b64decode(content), mime_type
+                    )
+                except RuntimeError as exc:
+                    print(f"Could not prepare audio {filename}: {exc}")
+                    return ProcessMediaResult(
+                        media_part=None,
+                        warnings=[f"Audio file {filename} was skipped: {exc}"],
+                    )
+                part = {
+                    "type": "image_url",
+                    "image_url": {
+                        "url": f"data:{audio.mime_type};base64,"
+                        + base64.b64encode(audio.data).decode("ascii")
                     },
                 }
             else:
@@ -15287,9 +15327,9 @@ async def _chat_handler(
         model_in_use = DEFAULT_MODEL
         service_needed = llm_util.get_service_from_model(model_in_use)
         request_model = RequestModel(model=model_in_use, service=service_needed)
-    model_capabilities = get_model_capabilities(model_in_use)
-    if openai_providers.is_chatgpt_plan_model(model_in_use) and chatgpt_plan.device_linked(user_id):
-        model_capabilities["vision"] = True
+    model_capabilities = _plan_capabilities(
+        get_model_capabilities(model_in_use), model=model_in_use, user_id=user_id
+    )
     service_needed = _gemini_chat_service(user_id, model_in_use, service_needed)
     agy_p = service_needed == gemini_providers.ANTIGRAVITY
     if agy_p:
@@ -15730,8 +15770,10 @@ async def _plan_guest_request(event, *, config, is_admin: bool) -> GuestRequestP
         if keyed.api_key is None:
             raise GuestRequestRefused(antigravity.CONNECT_NEEDED)
         capabilities = dict.fromkeys(capabilities, False)
-    if service == openai_providers.CHATGPT_PLAN and chatgpt_plan.device_linked(user_id):
-        capabilities["vision"] = True
+    if service == openai_providers.CHATGPT_PLAN:
+        capabilities = _plan_capabilities(
+            capabilities, model=request.model, user_id=user_id
+        )
     return GuestRequestPlan(
         keyed=keyed,
         model_capabilities=capabilities,

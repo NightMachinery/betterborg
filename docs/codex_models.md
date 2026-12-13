@@ -7,7 +7,9 @@ below load as the neutral ids. Codex itself remains access-controlled, and
 these are its models:
 
 - `openai-codex/gpt-sol-latest`, the newest GPT Sol (GPT-6.1 Sol today)
-- `openai-codex/gpt-astra-latest`, the newest GPT Astra (GPT-6 Astra today)
+- `openai-codex/gpt-astra-latest`, the newest GPT Astra (GPT-6 Astra on
+  2026-10-01; from GPT-6.3 Astra on it hears audio, see "Audio" in
+  [openai_provider.md](openai_provider.md))
 - `openai-codex/gpt-reserve` (Luna Reserve; see
   [Codex Luna Reserve](codex_luna_reserve.md))
 

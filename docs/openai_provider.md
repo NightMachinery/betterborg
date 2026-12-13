@@ -140,11 +140,31 @@ across a retry, and its Stop button cancels whichever attempt is running.
 
 ## Audio
 
-None of the backends hear audio. OpenRouter's catalog, which mirrors OpenAI's,
-lists Sol, Astra and Luna with text, image and file input only (checked
-2026-11-01); only `gpt-audio` models take audio. Audio links therefore keep
-going to Gemini Flash ([codex_models.md](codex_models.md) and the audio URL
-fallback in `llm_chat`).
+GPT-6.3 Astra (released 2026-12-11) hears audio: OpenAI's audio guide says it
+is the only model that does in the Responses API. So voice notes, audio files
+and audio links reach GPT Astra once its alias points at 6.3 or newer, on the
+backends that use the Responses API: Codex, an OpenAI key, and a
+device-linked ChatGPT plan. `codex_aliases.AUDIO_INPUT_SINCE` lists the first
+version of each family that hears audio; Sol and Luna have none yet.
+
+- Every backend reads the alias that the Codex catalog moves
+  (`codex_aliases`), so if that catalog cannot be read, Astra stays on its old
+  slug and hears nothing, even through an OpenAI key.
+- Audio goes out as `{"type": "input_audio", "audio_url": "data:...;base64,..."}`.
+  The API takes wav, mp3, m4a (`audio/mp4`), webm and ogg. Anything else
+  (flac, raw AAC), and any file over the 50 MiB data-URL limit, is converted
+  to mono Ogg Opus with ffmpeg first (`codex_util.responses_audio`).
+- A recording may last 20 minutes; a request may carry 64 MiB of decoded
+  audio, earlier turns included. Longer audio gets the API's error.
+- Video is not sent: the API reads video only through its hosted `video_read`
+  tool from uploaded files, which the bot does not use.
+- OpenRouter gets no audio: its catalog listed no audio input for the GPT
+  families (checked 2026-11-01), and its audio format is untested. A model
+  that cannot hear still sends audio links to Gemini Flash (the audio URL
+  fallback in `llm_chat`).
+
+The STT bot's OpenAI GPT provider uses the same path; see
+[stt_models.md](stt_models.md).
 
 ## Migration
 
