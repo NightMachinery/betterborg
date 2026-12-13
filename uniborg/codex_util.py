@@ -7,8 +7,11 @@ import hashlib
 import io
 import json
 import logging
+import os
 import re
+import shutil
 import socket
+import subprocess
 import ssl
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -609,9 +612,44 @@ def _get_codex_auth(account_id: str):
     return token, {"ChatGPT-Account-ID": account}, codex_device.BACKEND_URL
 
 
-#: The catalog's models can depend on the client version; this is the one
-#: the `llm-openai-via-codex` package sent when the bot used it.
+#: The catalog hides a model from clients older than its minimum version
+#: (`gpt-6.3-astra` was missing for 0.174.0 and listed for 0.177.4), so the
+#: bot sends a version no real release has reached yet. Once Codex releases
+#: pass it, the installed CLI's version takes over (`catalog_client_version`).
 CODEX_CATALOG_CLIENT_VERSION = "1.0.0"
+
+_CODEX_VERSION_RE = re.compile(r"\b(\d+)\.(\d+)\.(\d+)\b")
+
+
+def _version_tuple(version: str) -> tuple:
+    match = _CODEX_VERSION_RE.search(version or "")
+    return tuple(int(part) for part in match.groups()) if match else ()
+
+
+def installed_codex_version() -> Optional[str]:
+    """The `codex` CLI's version, such as "0.177.4", or None without one."""
+    codex = shutil.which("codex") or os.path.expanduser("~/.local/bin/codex")
+    try:
+        output = subprocess.run(
+            [codex, "--version"],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=True,
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    match = _CODEX_VERSION_RE.search(output)
+    return match.group(0) if match else None
+
+
+def catalog_client_version(installed: Optional[str] = None) -> str:
+    """The higher of `CODEX_CATALOG_CLIENT_VERSION` and INSTALLED."""
+    if installed and _version_tuple(installed) > _version_tuple(
+        CODEX_CATALOG_CLIENT_VERSION
+    ):
+        return installed
+    return CODEX_CATALOG_CLIENT_VERSION
 
 
 async def fetch_codex_catalog(*, timeout: float = 30.0) -> list:
@@ -626,10 +664,13 @@ async def fetch_codex_catalog(*, timeout: float = 30.0) -> list:
     token, headers, base_url = await asyncio.to_thread(
         _get_codex_auth, account.account_id
     )
+    client_version = catalog_client_version(
+        await asyncio.to_thread(installed_codex_version)
+    )
     async with httpx.AsyncClient(timeout=timeout) as client:
         response = await client.get(
             f"{base_url}/models",
-            params={"client_version": CODEX_CATALOG_CLIENT_VERSION},
+            params={"client_version": client_version},
             headers={"Authorization": f"Bearer {token}", **headers},
         )
         response.raise_for_status()

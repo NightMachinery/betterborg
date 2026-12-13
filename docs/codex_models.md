@@ -227,6 +227,12 @@ It also reports `gpt-reserve` and `codex-auto-review` with `supported_in_api`
 true but `visibility: hide`. `gpt-reserve` is the Luna Reserve routing slug
 and is used deliberately; `codex-auto-review` is not investigated.
 
+The catalog hides a model from clients older than its minimum version: on
+2026-12-13 `gpt-6.3-astra` was missing for `client_version=0.174.0` and
+listed for 0.177.4, 1.0.0 and 9.0.0. So the bot sends `1.0.0`, newer than any
+release so far, or the installed `codex --version` once that is higher
+(`codex_util.catalog_client_version`). The server updates its CLI daily from cron.
+
 There is no `latest` alias: every entry is a pinned slug. The only pointers
 are a retiring model's `upgrade` field and the descriptions above. OpenRouter,
 by contrast, has router aliases such as `~openai/gpt-sol-latest` and
