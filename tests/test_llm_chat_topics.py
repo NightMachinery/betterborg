@@ -1839,6 +1839,21 @@ class TopicSettingsMenuTests(_TopicSettingsCase):
             f"**Saved whole-chat settings**\n\nModel: `{self.CHAT_MODEL}`", said()
         )
 
+    def test_get_model_here_shows_what_a_latest_alias_resolves_to(self):
+        self.chats.set_model(USER_ID, plugin.GPT_ASTRA)
+        event = self.command(plugin.get_model_here_handler, "/getModelHere")
+        slug = plugin.codex_aliases.slug_for(plugin.OPENAI_CODEX_ASTRA)
+        self.assertIn(
+            f"**Model:** `{plugin.GPT_ASTRA}`\nResolves to: GPT-",
+            event.reply.await_args.args[0],
+        )
+        self.assertIn(f"(`{slug}`).", event.reply.await_args.args[0])
+
+    def test_get_model_here_shows_no_resolution_for_a_pinned_model(self):
+        self.chats.set_model(USER_ID, self.TOPIC_MODEL)
+        event = self.command(plugin.get_model_here_handler, "/getModelHere")
+        self.assertNotIn("Resolves to", event.reply.await_args.args[0])
+
     def test_model_and_effort_checkmarks_are_distinct_settings(self):
         model = plugin.GPT_SOL
         self.chats.set_model(USER_ID, model)
@@ -2024,7 +2039,10 @@ class TopicSettingsMenuTests(_TopicSettingsCase):
         self.assertEqual(
             event.reply.await_args.args[0],
             f"{plugin.BOT_META_INFO_PREFIX}**Effective settings for the whole chat**\n\n"
-            f"**Model:** `{model}`\nSource: your personal default.\n\n"
+            f"**Model:** `{model}`\n"
+            f"Resolves to: {plugin.codex_aliases.resolution_for(model).display_name} "
+            f"(`{plugin.codex_aliases.slug_for(model)}`).\n"
+            "Source: your personal default.\n\n"
             "**Reasoning effort:** `Low`\nSource: your personal default.\n\n"
             f"**Saved personal defaults**\n\nModel: `{model}`\n"
             f"Effort for `{model}`: `Low`",

@@ -11856,6 +11856,29 @@ async def set_model_here_handler(event):
         start_input_flow(event, {"type": "chatmodel", "chat_id": chat_id})
 
 
+def _model_resolution_line(model: str, user_id: int) -> Optional[str]:
+    """Where the `-latest` alias MODEL goes now for USER_ID; None for a pinned id."""
+    codex_id = None
+    if openai_providers.is_neutral_gpt(model):
+        if user_manager.get_openai_provider(user_id) == openai_providers.OPENROUTER:
+            routed = openai_providers.backend_model(model, openai_providers.OPENROUTER)
+            return f"Resolves to: {_md_code(routed)}, which OpenRouter resolves itself."
+        codex_id = openai_providers.family_for(model).codex_id
+    elif codex_aliases.family_for(model) is not None:
+        codex_id = model
+    if codex_id is not None:
+        resolution = codex_aliases.resolution_for(codex_id)
+        return f"Resolves to: {resolution.display_name} ({_md_code(resolution.slug)})."
+    if model in gemini_providers.VERTEX_LATEST_IDS:
+        provider = user_manager.get_gemini_provider(user_id)
+        if provider == gemini_providers.VERTEX:
+            vertex = gemini_providers.vertex_model_id(model)
+            return f"Resolves to: {_md_code(vertex)} on Vertex AI."
+        if provider == gemini_providers.AI_STUDIO:
+            return "Resolves to: whatever Google's AI Studio alias points at now."
+    return None
+
+
 async def get_model_here_handler(event):
     """Display the effective model and effort for the current chat or topic."""
     user_id = event.sender_id
@@ -11898,7 +11921,13 @@ async def get_model_here_handler(event):
     where = "in this topic" if topic_id is not None else "for the whole chat"
     sections = [
         f"**Effective settings {where}**",
-        f"**Model:** {_md_code(effective_model)}\nSource: {source}.",
+        f"**Model:** {_md_code(effective_model)}\n"
+        + "".join(
+            f"{line}\n"
+            for line in [_model_resolution_line(effective_model, user_id)]
+            if line
+        )
+        + f"Source: {source}.",
         f"**Reasoning effort:** {_md_code(effort)}\nSource: {source_names[reasoning.source]}.",
     ]
     for title, prefs in (
