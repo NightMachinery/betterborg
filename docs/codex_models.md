@@ -251,7 +251,10 @@ Each points at a slug of its family, `gpt-<version>-<family>`:
   `ultra` (which the API rejects), plus `none` only for a family whose pinned
   model was probed to take it (Luna). The catalog never lists `none`.
 
-Whenever an alias moves, or its levels change, or its family vanishes from
+Each alias also keeps its entry's `input_modalities`, which decide whether
+the model hears audio (see "Audio" in [openai_provider.md](openai_provider.md)).
+
+Whenever an alias moves, or its levels or input modalities change, or its family vanishes from
 the catalog (the alias then stays where it was), the admins get one message
 in the log chat (`Uniborg.send_log_alert`). The resolution is kept in Redis
 (`borg:codex_aliases`), so a restart, or a second process, neither forgets it

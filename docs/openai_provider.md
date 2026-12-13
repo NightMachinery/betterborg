@@ -144,8 +144,12 @@ GPT-6.3 Astra (released 2026-12-11) hears audio: OpenAI's audio guide says it
 is the only model that does in the Responses API. So voice notes, audio files
 and audio links reach GPT Astra once its alias points at 6.3 or newer, on the
 backends that use the Responses API: Codex, an OpenAI key, and a
-device-linked ChatGPT plan. `codex_aliases.AUDIO_INPUT_SINCE` lists the first
-version of each family that hears audio; Sol and Luna have none yet.
+device-linked ChatGPT plan. Whether a model hears audio comes from the Codex
+catalog: each entry lists `input_modalities`, and `codex_aliases` keeps them
+with the alias that points at the entry. So a later Sol or Luna that hears
+audio needs no code change. Until the catalog has been read (a pinned slug,
+or aliases saved before 2026-12-13), `codex_aliases.AUDIO_INPUT_SINCE`
+decides instead: Astra from 6.3 on.
 
 Checked live on 2026-12-13: the Codex catalog lists `gpt-6.3-astra` with
 `input_modalities: ["text", "image", "audio"]` (6.2 and 6 Astra: text and

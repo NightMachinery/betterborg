@@ -70,6 +70,9 @@ class Resolution:
 
     slug: str
     reasoning_levels: Tuple[str, ...]
+    #: The catalog's `input_modalities`, such as ("text", "image", "audio").
+    #: Empty when unknown: a pinned slug, or one saved before they were read.
+    input_modalities: Tuple[str, ...] = ()
 
     @property
     def display_name(self) -> str:
@@ -106,6 +109,11 @@ class AliasChange:
                 f" Reasoning levels: {', '.join(self.new.reasoning_levels)}"
                 f" (were {', '.join(self.old.reasoning_levels)})."
             )
+        if self.new.input_modalities != self.old.input_modalities:
+            text += f" Input: {', '.join(self.new.input_modalities) or 'unknown'}"
+            if self.old.input_modalities:
+                text += f" (was {', '.join(self.old.input_modalities)})"
+            text += "."
         return text
 
 
@@ -143,17 +151,24 @@ def _version(slug: str) -> Tuple[int, ...]:
     return tuple(int(part) for part in _SLUG_RE.match(slug)["version"].split("."))
 
 
-#: The first version of each family that hears audio. OpenAI's audio guide
-#: (2026-12-11): "Only GPT-6.3 Astra currently supports audio understanding
-#: in the Responses API."
+#: The first version of each family that hears audio, for a slug whose
+#: catalog entry has not been read. OpenAI's audio guide (2026-12-11): "Only
+#: GPT-6.3 Astra currently supports audio understanding in the Responses API."
 AUDIO_INPUT_SINCE: Dict[str, Tuple[int, ...]] = {"astra": (6, 3)}
 
 
 def slug_hears_audio(slug: Optional[str]) -> bool:
-    """Whether the catalog slug SLUG takes `input_audio` parts."""
+    """Whether the catalog slug SLUG takes `input_audio` parts.
+
+    The catalog's `input_modalities` decide, as `refresh` last read them for
+    an alias at SLUG; without them, `AUDIO_INPUT_SINCE` does.
+    """
     match = _SLUG_RE.match(slug or "")
     if match is None:
         return False
+    for resolution in _resolved.values():
+        if resolution.slug == slug and resolution.input_modalities:
+            return "audio" in resolution.input_modalities
     since = AUDIO_INPUT_SINCE.get(match["name"])
     return since is not None and _version(slug) >= since
 
@@ -191,8 +206,17 @@ def _entry_levels(entry: dict, family: Family) -> Tuple[str, ...]:
     return levels
 
 
+def _entry_modalities(entry: dict) -> Tuple[str, ...]:
+    modalities = entry.get("input_modalities")
+    if not isinstance(modalities, list):
+        return ()
+    return tuple(item for item in modalities if isinstance(item, str))
+
+
 def resolve_entry(entry: dict, family: Family) -> Resolution:
-    return Resolution(entry["slug"], _entry_levels(entry, family))
+    return Resolution(
+        entry["slug"], _entry_levels(entry, family), _entry_modalities(entry)
+    )
 
 
 # --- State ---
@@ -206,7 +230,11 @@ async def load() -> None:
     try:
         state = json.loads(raw)
         resolved = {
-            alias_id: Resolution(item["slug"], tuple(item["levels"]))
+            alias_id: Resolution(
+                item["slug"],
+                tuple(item["levels"]),
+                tuple(item.get("modalities") or ()),
+            )
             for alias_id, item in state.get("aliases", {}).items()
             if alias_id in _FAMILIES_BY_ID
         }
@@ -223,7 +251,11 @@ async def load() -> None:
 async def _save() -> None:
     state = {
         "aliases": {
-            alias_id: {"slug": res.slug, "levels": list(res.reasoning_levels)}
+            alias_id: {
+                "slug": res.slug,
+                "levels": list(res.reasoning_levels),
+                "modalities": list(res.input_modalities),
+            }
             for alias_id, res in _resolved.items()
         },
         "missing": sorted(_missing),
