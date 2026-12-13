@@ -468,6 +468,99 @@ def responses_model_name(model: str) -> str:
     return codex_model_name(model)
 
 
+def is_responses_model(model: Optional[str]) -> bool:
+    """MODEL is sent through the Responses API by `stream_codex_response`."""
+    return bool(model) and (
+        is_codex_model(model)
+        or openai_providers.is_openai_api_model(model)
+        or openai_providers.is_chatgpt_plan_model(model)
+    )
+
+
+def hears_audio(model: Optional[str]) -> bool:
+    """MODEL, a Responses or provider-neutral GPT id, takes `input_audio`.
+
+    A neutral id is judged by the slug its Codex alias points at, which is
+    also the slug the OpenAI API is sent (`openai_providers.openai_api_slug`).
+    """
+    if openai_providers.is_neutral_gpt(model):
+        model = openai_providers.backend_model(model, openai_providers.CODEX)
+    if not is_responses_model(model):
+        return False
+    return codex_aliases.slug_hears_audio(responses_model_name(model))
+
+
+# --- Audio input ---
+
+#: The audio types the Responses API takes (OpenAI's audio understanding
+#: guide, 2026-12-11). Raw PCM needs a sample rate, which a file lacks.
+RESPONSES_AUDIO_TYPES = frozenset(
+    {"audio/wav", "audio/mpeg", "audio/mp4", "audio/webm", "audio/ogg"}
+)
+#: Other names of those types. `audio/aac` is left out: it may be a raw ADTS
+#: stream, not an MP4 container, so it is converted instead.
+_AUDIO_TYPE_ALIASES = {
+    "audio/x-wav": "audio/wav",
+    "audio/wave": "audio/wav",
+    "audio/vnd.wave": "audio/wav",
+    "audio/mp3": "audio/mpeg",
+    "audio/x-m4a": "audio/mp4",
+    "audio/m4a": "audio/mp4",
+    "audio/opus": "audio/ogg",
+    "audio/x-opus+ogg": "audio/ogg",
+}
+#: An inline audio data URL, prefix and base64 included, may be 50 MiB.
+RESPONSES_AUDIO_DATA_URL_MAX_CHARS = 50 * 1024 * 1024
+
+
+def responses_audio_type(mime_type: Optional[str]) -> Optional[str]:
+    """MIME_TYPE as the Responses API names it, or None when it is not taken."""
+    mime_type = (mime_type or "").split(";", 1)[0].strip().lower()
+    mime_type = _AUDIO_TYPE_ALIASES.get(mime_type, mime_type)
+    return mime_type if mime_type in RESPONSES_AUDIO_TYPES else None
+
+
+def _audio_data_url_chars(mime_type: str, size: int) -> int:
+    return len(f"data:{mime_type};base64,") + 4 * ((size + 2) // 3)
+
+
+@dataclass(frozen=True)
+class ResponsesAudio:
+    mime_type: str
+    data: bytes
+
+
+async def responses_audio(data: bytes, mime_type: Optional[str]) -> ResponsesAudio:
+    """DATA, of MIME_TYPE, in a form the Responses API takes inline.
+
+    A type it does not take, or a file too large for a data URL, is converted
+    to mono Ogg Opus, which also shrinks it. Raises `RuntimeError` when
+    ffmpeg finds no sound in it.
+    """
+    accepted = responses_audio_type(mime_type)
+    if accepted and (
+        _audio_data_url_chars(accepted, len(data)) <= RESPONSES_AUDIO_DATA_URL_MAX_CHARS
+    ):
+        return ResponsesAudio(accepted, data)
+    from uniborg import stt_models
+
+    converted = await stt_models.ogg_opus_bytes(data)
+    if converted is None:
+        raise RuntimeError("The audio file has no sound track.")
+    return ResponsesAudio("audio/ogg", converted)
+
+
+def _audio_data_url_part(url: str) -> Optional[dict]:
+    """The `input_audio` part for an audio data URL the Responses API takes."""
+    if not isinstance(url, str) or not url.startswith("data:"):
+        return None
+    metadata, _, payload = url.partition(",")
+    mime_type = responses_audio_type(metadata.removeprefix("data:").split(";", 1)[0])
+    if mime_type is None or not metadata.endswith(";base64"):
+        return None
+    return {"type": "input_audio", "audio_url": f"data:{mime_type};base64,{payload}"}
+
+
 def _token_usage(response) -> Optional[TokenUsage]:
     usage = _field(response, "usage")
     if usage is None:
@@ -610,6 +703,8 @@ def _content_part_to_codex(part: dict) -> Optional[dict]:
                 "image_url": image_url,
                 "detail": "low",
             }
+        #: Only a model that hears audio gets audio parts (`hears_audio`).
+        return _audio_data_url_part(image_url)
 
     return None
 

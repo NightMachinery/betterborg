@@ -143,6 +143,21 @@ def _version(slug: str) -> Tuple[int, ...]:
     return tuple(int(part) for part in _SLUG_RE.match(slug)["version"].split("."))
 
 
+#: The first version of each family that hears audio. OpenAI's audio guide
+#: (2026-12-11): "Only GPT-6.3 Astra currently supports audio understanding
+#: in the Responses API."
+AUDIO_INPUT_SINCE: Dict[str, Tuple[int, ...]] = {"astra": (6, 3)}
+
+
+def slug_hears_audio(slug: Optional[str]) -> bool:
+    """Whether the catalog slug SLUG takes `input_audio` parts."""
+    match = _SLUG_RE.match(slug or "")
+    if match is None:
+        return False
+    since = AUDIO_INPUT_SINCE.get(match["name"])
+    return since is not None and _version(slug) >= since
+
+
 def latest_entry(models: List[dict], family: Family) -> Optional[dict]:
     """The catalog entry of FAMILY with the highest version that the API serves.
 

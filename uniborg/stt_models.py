@@ -234,6 +234,17 @@ async def _to_ogg_opus(source: Path, target: Path) -> bool:
     raise RuntimeError(f"ffmpeg could not convert {source.name}: {error.strip()}")
 
 
+async def ogg_opus_bytes(data: bytes) -> Optional[bytes]:
+    """DATA's audio track as mono Ogg Opus; None when it has none."""
+    with tempfile.TemporaryDirectory(prefix="stt_audio_") as workdir:
+        source = Path(workdir) / "source.in"
+        target = Path(workdir) / "target.ogg"
+        source.write_bytes(data)
+        if not await _to_ogg_opus(source, target):
+            return None
+        return target.read_bytes()
+
+
 async def audio_inputs(attachments) -> AudioInputs:
     """The sound of ATTACHMENTS, ready for a speech model.
 
