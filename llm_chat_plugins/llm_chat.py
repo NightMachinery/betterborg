@@ -1049,7 +1049,7 @@ BOT_COMMANDS = [
     {"command": "chatgpt_quickstart_fa", "description": "راهنمای راه‌اندازی و آزمایش اشتراک ChatGPT"},
     {"command": "chatgpt_login", "description": "Connect your ChatGPT account"},
     {"command": "chatgpt_login_fa", "description": "اتصال حساب ChatGPT"},
-    {"command": "codex_login", "description": "Connect your ChatGPT plan to Codex with a device code"},
+    {"command": "codex_login", "description": "Manage your ChatGPT accounts for Codex"},
     {"command": "chatgpt_logout", "description": "Disconnect your linked ChatGPT account"},
     {
         "command": "keys",
@@ -7781,8 +7781,8 @@ async def help_handler(event):
     )
     admin_help = (
         "\n- /codexUsers: Manage configured users' Codex/image access and personal defaults."
-        "\n- /codexAccounts: The shared Codex pool: add accounts (or /Codex_Login), "
-        "reorder or remove them."
+        "\n- /Codex_Login: Your ChatGPT accounts and, for admins, the shared Codex "
+        "pool: add, reorder or remove accounts (/codexAccounts opens the same panel)."
         if await util.isAdmin(event)
         else ""
     )
@@ -8912,16 +8912,22 @@ async def chatgpt_login_handler(event):
 def _chatgpt_account_owner(event):
     user_id = getattr(event, "sender_id", None)
     return (
-        event.is_private and not event.out and type(user_id) is int and user_id > 0
+        #: A callback query has no `out`, and cannot come from the bot itself.
+        event.is_private and not getattr(event, "out", False)
+        and type(user_id) is int and user_id > 0
         and event.chat_id == user_id
     )
 
 
-async def _start_codex_device_login(event, language):
+async def _start_codex_device_login(event, language, *, shared=False):
+    """Posts a device-login card; SHARED adds to the shared pool (admins only)."""
     if not _chatgpt_account_owner(event):
         return
     user_id = event.sender_id
     strings = CHATGPT_QUICKSTART_TEXT[language]
+    panel = CODEX_PANEL_TEXT[language]
+    if shared and not await _codex_users_admin(event):
+        return
     if user_id in CODEX_DEVICE_LOGINS:
         await send_info_message(event, strings["device_pending"], parse_mode=None)
         return
@@ -8929,15 +8935,13 @@ async def _start_codex_device_login(event, language):
         await send_info_message(event, strings["login_failed"], parse_mode=None)
         return
     CHATGPT_PENDING_LOGINS.pop(user_id, None)
-    #: An admin's login is the bot's shared Codex, never a personal plan.
-    pool = await _codex_users_admin(event)
 
     async def run():
         card = None
         try:
-            login = await codex_device.start(user_id, pool=pool)
+            login = await codex_device.start(user_id, pool=shared)
             button = tg_compat.url_button(strings["sign_in"], codex_device.DEVICE_URL)
-            steps = CODEX_POOL_DEVICE_STEPS if pool else strings["device_steps"]
+            steps = panel["shared_steps"] if shared else strings["device_steps"]
             #: The URL as text too, so it can be copied with a tap.
             text = (
                 f"{steps}\n\n<code>{html.escape(codex_device.DEVICE_URL)}</code>"
@@ -8947,15 +8951,19 @@ async def _start_codex_device_login(event, language):
                 event, text, parse_mode="html", buttons=[[button]], link_preview=False
             )
             account = await codex_device.complete(login)
-            if pool:
+            if shared:
                 #: A fresh account means Codex as a whole has room again.
                 await OPENAI_QUOTA.clear_codex()
-                note = _codex_pool_joined_note(account)
+                note = panel["shared_joined"].format(
+                    label=account.label, count=len(codex_pool.accounts())
+                )
             else:
                 user_manager.set_openai_provider(
                     user_id, openai_providers.CHATGPT_PLAN
                 )
-                note = strings["login_done"]
+                note = panel["added"].format(
+                    label=account.label, count=len(codex_pool.accounts(user_id))
+                )
         except (chatgpt_plan.PlanError, OSError, errors.RPCError):
             note = strings["login_failed"]
         except asyncio.CancelledError:
@@ -8978,142 +8986,287 @@ async def _start_codex_device_login(event, language):
     CODEX_DEVICE_LOGINS[user_id] = asyncio.create_task(run())
 
 
-CODEX_POOL_DEVICE_STEPS = (
-    "This adds a ChatGPT account to the bot's shared Codex pool, which every "
-    "Codex user's requests run on. Open the sign-in page and enter this one-time "
-    "code within 15 minutes. Keep the code private."
-)
+#: The panel's strings (`/Codex_Login`, `/Codex_Login_fa`). Its shared-pool
+#: section appears only to bot admins.
+CODEX_PANEL_TEXT = {
+    "en": {
+        "title_own": "**Your ChatGPT accounts**",
+        "title_shared": "**Shared Codex pool** (admins)",
+        "none_own": "No account yet. Tap Add account to link your ChatGPT plan.",
+        "none_shared": codex_pool.NO_ACCOUNT,
+        "over_limit": "Over its usage limit until {when}",
+        "unavailable": "Meters unavailable (login lapsed or backend down)",
+        "now": "Now: {meter}",
+        "unknown": "unknown",
+        "used": "{used} used",
+        "resets": ", resets {when}",
+        "footer_own": (
+            "Your requests use ▶, the first account not over its limit, and move "
+            "to the next when it runs out. Remove only forgets an account here; "
+            "revoke the sign-in in your ChatGPT security settings to end it for good."
+        ),
+        "footer_shared": (
+            "Requests use ▶, the first account not over its limit, and move to the "
+            "next when it runs out. Codex users fall back to their OpenAI key only "
+            "when every account is spent."
+        ),
+        "add": "➕ Add account",
+        "add_shared": "➕ Add shared account",
+        "refresh": "↻ Refresh",
+        "top": "⬆ {label}",
+        "remove": "✖ Remove",
+        "remove_confirm": "Remove {label}?",
+        "keep": "Keep",
+        "answer_top": "Tried first from now on.",
+        "removed": "Removed.",
+        "gone": "Already gone.",
+        "outdated": "This menu is outdated. Send /Codex_Login again.",
+        "shared_steps": (
+            "This adds a ChatGPT account to the bot's shared Codex pool, which every "
+            "Codex user's requests run on. Open the sign-in page and enter this one-time "
+            "code within 15 minutes. Keep the code private."
+        ),
+        "added": (
+            "✅ {label} is linked ({count} in total). Your ChatGPT plan now answers "
+            "GPT chat. Manage your accounts with /Codex_Login."
+        ),
+        "shared_joined": (
+            "✅ {label} is in the shared Codex pool ({count} in total). "
+            "Manage the pool with /Codex_Login."
+        ),
+    },
+    "fa": {
+        "title_own": "**حساب‌های ChatGPT شما**",
+        "title_shared": "**مجموعهٔ مشترک Codex** (مدیران)",
+        "none_own": "هنوز حسابی وصل نشده است. برای اتصال اشتراک ChatGPT خود «افزودن حساب» را بزنید.",
+        "none_shared": "هیچ حساب مشترک Codex وارد نشده است. مدیر ربات می‌تواند با «افزودن حساب مشترک» یکی اضافه کند.",
+        "over_limit": "به سقف مصرف رسیده، تا {when}",
+        "unavailable": "شمارنده‌ها در دسترس نیست (ورود منقضی شده یا سرویس در دسترس نیست)",
+        "now": "اکنون: {meter}",
+        "unknown": "نامشخص",
+        "used": "{used} مصرف‌شده",
+        "resets": "، بازنشانی {when}",
+        "footer_own": (
+            "درخواست‌های شما با حساب ▶ انجام می‌شود، یعنی اولین حسابی که به سقف نرسیده، "
+            "و با تمام‌شدن سهمیه به حساب بعدی می‌رود. «حذف» فقط حساب را از این ربات پاک می‌کند؛ "
+            "برای ابطال کامل، ورود را در تنظیمات امنیتی ChatGPT لغو کنید."
+        ),
+        "footer_shared": (
+            "درخواست‌ها با حساب ▶ انجام می‌شود، یعنی اولین حسابی که به سقف نرسیده، "
+            "و با تمام‌شدن سهمیه به حساب بعدی می‌رود. کاربران Codex فقط وقتی همهٔ حساب‌ها "
+            "تمام شده باشند به کلید OpenAI خود برمی‌گردند."
+        ),
+        "add": "➕ افزودن حساب",
+        "add_shared": "➕ افزودن حساب مشترک",
+        "refresh": "↻ تازه‌سازی",
+        "top": "⬆ {label}",
+        "remove": "✖ حذف",
+        "remove_confirm": "حذف {label}؟",
+        "keep": "نگه‌دار",
+        "answer_top": "از این پس اول امتحان می‌شود.",
+        "removed": "حذف شد.",
+        "gone": "قبلاً حذف شده بود.",
+        "outdated": "این منو قدیمی است. دوباره /Codex_Login_fa را بفرستید.",
+        "shared_steps": (
+            "این کار یک حساب ChatGPT به مجموعهٔ مشترک Codex ربات اضافه می‌کند که درخواست‌های "
+            "همهٔ کاربران Codex با آن انجام می‌شود. صفحهٔ ورود را باز کنید و تا ۱۵ دقیقه این "
+            "کد یک‌بارمصرف را وارد کنید. کد را با کسی به اشتراک نگذارید."
+        ),
+        "added": (
+            "✅ {label} وصل شد ({count} حساب در کل). اشتراک ChatGPT شما اکنون به "
+            "گفت‌وگوهای GPT پاسخ می‌دهد. حساب‌ها را با /Codex_Login_fa مدیریت کنید."
+        ),
+        "shared_joined": (
+            "✅ {label} به مجموعهٔ مشترک Codex اضافه شد ({count} حساب در کل). "
+            "مجموعه را با /Codex_Login_fa مدیریت کنید."
+        ),
+    },
+}
+#: Callback data is `cpanel:LANGUAGE:SCOPE:VERB[:ACCOUNT_ID]`; SCOPE is `u`
+#: (the presser's own accounts) or `s` (the shared pool, admins only).
+CODEX_PANEL_CALLBACK_PREFIX = "cpanel:"
+#: The prefix of panels sent before the personal section existed.
 CODEX_POOL_CALLBACK_PREFIX = "cpool:"
 
 
-def _codex_pool_joined_note(account: codex_pool.Account) -> str:
-    count = len(codex_pool.accounts())
-    return (
-        f"✅ {account.label} is in the shared Codex pool "
-        f"({count} account{'s' if count != 1 else ''}). "
-        f"Manage the pool with {CODEX_ACCOUNTS_COMMAND}."
-    )
-
-
-def _codex_meter_text(meter) -> str:
+def _codex_meter_text(meter, panel) -> str:
     if meter is None:
-        return "unknown"
+        return panel["unknown"]
     used = "?" if meter.used_percent is None else f"{meter.used_percent:.0f}%"
-    reset = f", resets {_format_local(meter.resets_at)}" if meter.resets_at else ""
-    return f"{used} used{reset}"
+    text = panel["used"].format(used=used)
+    if meter.resets_at:
+        text += panel["resets"].format(when=_format_local(meter.resets_at))
+    return text
 
 
-async def _codex_accounts_panel(*, confirm: Optional[str] = None):
-    """The text and buttons of `/codexAccounts`; CONFIRM asks to remove one."""
-    accounts = codex_pool.accounts()
-    active = await codex_pool.active()
+async def _codex_panel_section(
+    language: str, owner_id: Optional[int], *, confirm: Optional[str]
+):
+    """The lines and button rows of one pool; OWNER_ID None is the shared pool."""
+    panel = CODEX_PANEL_TEXT[language]
+    scope = "s" if owner_id is None else "u"
+    accounts = await asyncio.to_thread(codex_pool.accounts, owner_id)
+    active = await codex_pool.active(owner_id)
     usages = await asyncio.gather(
         *(
-            codex_util.fetch_codex_usage(account_id=account.account_id)
+            codex_util.fetch_codex_usage(
+                account_id=account.account_id, owner_id=owner_id
+            )
             for account in accounts
         )
     )
-    lines = ["**Shared Codex pool**", ""]
+    lines = [panel["title_own" if owner_id else "title_shared"], ""]
     if not accounts:
-        lines.append(codex_pool.NO_ACCOUNT)
+        lines.append(panel["none_own" if owner_id else "none_shared"])
     for index, (account, usage) in enumerate(zip(accounts, usages), start=1):
         marker = "▶ " if active and account.account_id == active.account_id else ""
         lines.append(f"{index}. {marker}{account.label}")
-        spent = await codex_pool.spent_until(account.account_id)
+        spent = await codex_pool.spent_until(account.account_id, owner_id)
         if spent is not None:
-            lines.append(f"   Over its usage limit until {_format_local(spent)}")
+            lines.append("   " + panel["over_limit"].format(when=_format_local(spent)))
         if usage is None:
-            lines.append("   Meters unavailable (login lapsed or backend down)")
+            lines.append("   " + panel["unavailable"])
         else:
-            lines.append(f"   Now: {_codex_meter_text(usage.primary)}")
-    lines += [
-        "",
-        "Requests use ▶, the first account not over its limit, and move to the "
-        "next when it runs out. Codex users fall back to their OpenAI key only "
-        "when every account is spent.",
-    ]
-    buttons = []
+            lines.append(
+                "   " + panel["now"].format(meter=_codex_meter_text(usage.primary, panel))
+            )
+    lines += ["", panel["footer_own" if owner_id else "footer_shared"]]
+
+    def button(label, verb, account_id=None):
+        data = f"{CODEX_PANEL_CALLBACK_PREFIX}{language}:{scope}:{verb}"
+        return tg_compat.callback_button(
+            label, f"{data}:{account_id}" if account_id else data
+        )
+
+    rows = []
     for account in accounts:
         if confirm == account.account_id:
-            buttons.append(
+            rows.append(
                 [
-                    tg_compat.callback_button(
-                        f"Remove {account.label}?",
-                        f"{CODEX_POOL_CALLBACK_PREFIX}rmok:{account.account_id}",
+                    button(
+                        panel["remove_confirm"].format(label=account.label),
+                        "rmok",
+                        account.account_id,
                     ),
-                    tg_compat.callback_button(
-                        "Keep", f"{CODEX_POOL_CALLBACK_PREFIX}show"
-                    ),
+                    button(panel["keep"], "show"),
                 ]
             )
             continue
-        buttons.append(
+        rows.append(
             [
-                tg_compat.callback_button(
-                    f"⬆ {account.label}",
-                    f"{CODEX_POOL_CALLBACK_PREFIX}top:{account.account_id}",
-                ),
-                tg_compat.callback_button(
-                    "✖ Remove", f"{CODEX_POOL_CALLBACK_PREFIX}rm:{account.account_id}"
-                ),
+                button(panel["top"].format(label=account.label), "top", account.account_id),
+                button(panel["remove"], "rm", account.account_id),
             ]
         )
-    buttons.append(
+    rows.append(
         [
-            tg_compat.callback_button(
-                "➕ Add account", f"{CODEX_POOL_CALLBACK_PREFIX}add"
-            ),
-            tg_compat.callback_button("↻ Refresh", f"{CODEX_POOL_CALLBACK_PREFIX}show"),
+            button(panel["add" if owner_id else "add_shared"], "add"),
+            button(panel["refresh"], "show"),
         ]
     )
-    return "\n".join(lines), buttons
+    return lines, rows
 
 
-async def codex_accounts_handler(event):
-    if not event.is_private or not await _codex_users_admin(event):
-        await send_info_message(event, ADMIN_ONLY_COMMAND_IGNORED, parse_mode=None)
-        return
-    text, buttons = await _codex_accounts_panel()
+async def _codex_login_panel(
+    user_id: int,
+    *,
+    admin: bool,
+    language: str = "en",
+    confirm: Optional[str] = None,
+    confirm_scope: Optional[str] = None,
+):
+    """The text and buttons of `/Codex_Login`.
+
+    Everyone sees their own accounts; only ADMIN sees the shared pool as a
+    second section. CONFIRM asks, within CONFIRM_SCOPE (`u` or `s`), whether to
+    remove that account.
+    """
+    own_lines, own_rows = await _codex_panel_section(
+        language, user_id, confirm=confirm if confirm_scope == "u" else None
+    )
+    lines, rows = own_lines, own_rows
+    if admin:
+        shared_lines, shared_rows = await _codex_panel_section(
+            language, None, confirm=confirm if confirm_scope == "s" else None
+        )
+        lines = own_lines + ["", "―――", ""] + shared_lines
+        rows = own_rows + shared_rows
+    return "\n".join(lines), rows
+
+
+async def _send_codex_login_panel(event, language: str) -> None:
+    admin = await _codex_users_admin(event)
+    text, buttons = await _codex_login_panel(
+        event.sender_id, admin=admin, language=language
+    )
     await send_info_message(event, text, parse_mode="md", buttons=buttons)
 
 
-async def _codex_accounts_press(event, action: str) -> None:
-    if not event.is_private or not await _codex_users_admin(event):
+async def codex_accounts_handler(event):
+    """`/codexAccounts`, kept as an alias of `/Codex_Login`."""
+    if _chatgpt_account_owner(event):
+        await _send_codex_login_panel(event, "en")
+
+
+async def _codex_panel_press(event, data: str) -> None:
+    """A press of the panel's buttons; DATA follows `CODEX_PANEL_CALLBACK_PREFIX`."""
+    language, _, rest = data.partition(":")
+    scope, _, rest = rest.partition(":")
+    verb, _, account_id = rest.partition(":")
+    if language not in CODEX_PANEL_TEXT:
+        language = "en"
+    panel = CODEX_PANEL_TEXT[language]
+    if not _chatgpt_account_owner(event) or scope not in ("u", "s"):
+        await event.answer(panel["outdated"], alert=True)
+        return
+    admin = await _codex_users_admin(event)
+    if scope == "s" and not admin:
         await event.answer(ADMIN_ONLY_COMMAND_IGNORED, alert=True)
         return
-    verb, _, account_id = action.partition(":")
+    user_id = event.sender_id
+    owner = None if scope == "s" else user_id
     confirm = None
     if verb == "add":
         await event.answer()
-        await _start_codex_device_login(event, "en")
+        await _start_codex_device_login(event, language, shared=scope == "s")
         return
     try:
         if verb == "top":
-            codex_pool.move_to_top(account_id)
-            await event.answer("Tried first from now on.")
+            await asyncio.to_thread(codex_pool.move_to_top, account_id, owner)
+            await event.answer(panel["answer_top"])
         elif verb == "rm":
             confirm = account_id
             await event.answer()
         elif verb == "rmok":
-            removed = codex_pool.remove(account_id)
-            await event.answer("Removed." if removed else "Already gone.")
+            removed = await asyncio.to_thread(codex_pool.remove, account_id, owner)
+            await event.answer(panel["removed"] if removed else panel["gone"])
         elif verb == "show":
             await event.answer()
         else:
-            await event.answer("This menu is outdated.", alert=True)
+            await event.answer(panel["outdated"], alert=True)
             return
     except (ValueError, chatgpt_plan.PlanError) as exc:
         await event.answer(str(exc), alert=True)
-    text, buttons = await _codex_accounts_panel(confirm=confirm)
+    text, buttons = await _codex_login_panel(
+        user_id, admin=admin, language=language,
+        confirm=confirm, confirm_scope=scope,
+    )
     try:
         await event.edit(text, parse_mode="md", buttons=buttons)
     except errors.MessageNotModifiedError:
         pass
 
 
+async def _codex_pool_press(event, action: str) -> None:
+    """A button of a panel sent before the personal section existed."""
+    await _codex_panel_press(event, f"en:s:{action}")
+
+
 async def codex_device_login_handler(event):
-    language = "fa" if event.pattern_match.group(1) else "en"
-    await _start_codex_device_login(event, language)
+    """`/Codex_Login`: the panel of the user's accounts, plus the shared pool for admins."""
+    if _chatgpt_account_owner(event):
+        language = "fa" if event.pattern_match.group(1) else "en"
+        await _send_codex_login_panel(event, language)
 
 
 async def chatgpt_logout_handler(event):
@@ -12557,10 +12710,14 @@ async def callback_handler(event):
         )
         return
 
-    if data_str.startswith(CODEX_POOL_CALLBACK_PREFIX):
-        await _codex_accounts_press(
-            event, data_str[len(CODEX_POOL_CALLBACK_PREFIX) :]
+    if data_str.startswith(CODEX_PANEL_CALLBACK_PREFIX):
+        await _codex_panel_press(
+            event, data_str[len(CODEX_PANEL_CALLBACK_PREFIX) :]
         )
+        return
+
+    if data_str.startswith(CODEX_POOL_CALLBACK_PREFIX):
+        await _codex_pool_press(event, data_str[len(CODEX_POOL_CALLBACK_PREFIX) :])
         return
 
     if (
