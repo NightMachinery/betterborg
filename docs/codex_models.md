@@ -202,7 +202,7 @@ authorization snapshot; toggles affect subsequent requests.
 - Install `requirements.txt` in the same Python environment that runs
   `stdborg.py`.
 - Have a bot admin send `/Codex_Login` in the chat bot's private chat and tap
-  **➕ Add shared account** to add a ChatGPT account to the shared pool. Add
+  **➕ Shared account** to add a ChatGPT account to the shared pool. Add
   several to rotate between them when one runs out. See
   [Codex accounts](codex_pool.md).
 

@@ -8992,7 +8992,7 @@ CODEX_PANEL_TEXT = {
     "en": {
         "title_own": "**Your ChatGPT accounts**",
         "title_shared": "**Shared Codex pool** (admins)",
-        "none_own": "No account yet. Tap Add account to link your ChatGPT plan.",
+        "none_own": "None yet. Add one to answer GPT chat with your own ChatGPT plan.",
         "none_shared": codex_pool.NO_ACCOUNT,
         "over_limit": "Over its usage limit until {when}",
         "unavailable": "Meters unavailable (login lapsed or backend down)",
@@ -9000,21 +9000,22 @@ CODEX_PANEL_TEXT = {
         "unknown": "unknown",
         "used": "{used} used",
         "resets": ", resets {when}",
-        "footer_own": (
-            "Your requests use ▶, the first account not over its limit, and move "
-            "to the next when it runs out. Remove only forgets an account here; "
-            "revoke the sign-in in your ChatGPT security settings to end it for good."
+        "footer": (
+            "▶ marks the account answering now: the first one under its usage "
+            "limit. When it runs out, requests move to the next. Remove only "
+            "forgets an account here; revoke the sign-in in your ChatGPT security "
+            "settings to end it for good."
         ),
-        "footer_shared": (
-            "Requests use ▶, the first account not over its limit, and move to the "
-            "next when it runs out. Codex users fall back to their OpenAI key only "
-            "when every account is spent."
+        "footer_provider": (
+            "Whether Codex or your OpenAI key answers first is set with /openaiProvider."
         ),
         "add": "➕ Add account",
-        "add_shared": "➕ Add shared account",
+        "add_own": "➕ My account",
+        "add_shared": "➕ Shared account",
         "refresh": "↻ Refresh",
         "top": "⬆ {label}",
         "remove": "✖ Remove",
+        "remove_named": "✖ Remove {label}",
         "remove_confirm": "Remove {label}?",
         "keep": "Keep",
         "answer_top": "Tried first from now on.",
@@ -9038,7 +9039,7 @@ CODEX_PANEL_TEXT = {
     "fa": {
         "title_own": "**حساب‌های ChatGPT شما**",
         "title_shared": "**مجموعهٔ مشترک Codex** (مدیران)",
-        "none_own": "هنوز حسابی وصل نشده است. برای اتصال اشتراک ChatGPT خود «افزودن حساب» را بزنید.",
+        "none_own": "هنوز حسابی ندارید. یکی اضافه کنید تا اشتراک ChatGPT خودتان به گفت‌وگوهای GPT پاسخ دهد.",
         "none_shared": "هیچ حساب مشترک Codex وارد نشده است. مدیر ربات می‌تواند با «افزودن حساب مشترک» یکی اضافه کند.",
         "over_limit": "به سقف مصرف رسیده، تا {when}",
         "unavailable": "شمارنده‌ها در دسترس نیست (ورود منقضی شده یا سرویس در دسترس نیست)",
@@ -9046,21 +9047,21 @@ CODEX_PANEL_TEXT = {
         "unknown": "نامشخص",
         "used": "{used} مصرف‌شده",
         "resets": "، بازنشانی {when}",
-        "footer_own": (
-            "درخواست‌های شما با حساب ▶ انجام می‌شود، یعنی اولین حسابی که به سقف نرسیده، "
-            "و با تمام‌شدن سهمیه به حساب بعدی می‌رود. «حذف» فقط حساب را از این ربات پاک می‌کند؛ "
-            "برای ابطال کامل، ورود را در تنظیمات امنیتی ChatGPT لغو کنید."
+        "footer": (
+            "▶ حسابی است که اکنون پاسخ می‌دهد: اولین حسابی که به سقف مصرف نرسیده. "
+            "با تمام‌شدن سهمیه، درخواست‌ها به حساب بعدی می‌روند. «حذف» فقط حساب را از "
+            "این ربات پاک می‌کند؛ برای ابطال کامل، ورود را در تنظیمات امنیتی ChatGPT لغو کنید."
         ),
-        "footer_shared": (
-            "درخواست‌ها با حساب ▶ انجام می‌شود، یعنی اولین حسابی که به سقف نرسیده، "
-            "و با تمام‌شدن سهمیه به حساب بعدی می‌رود. کاربران Codex فقط وقتی همهٔ حساب‌ها "
-            "تمام شده باشند به کلید OpenAI خود برمی‌گردند."
+        "footer_provider": (
+            "اینکه اول Codex پاسخ دهد یا کلید OpenAI شما، با /openaiProvider تعیین می‌شود."
         ),
         "add": "➕ افزودن حساب",
-        "add_shared": "➕ افزودن حساب مشترک",
+        "add_own": "➕ حساب من",
+        "add_shared": "➕ حساب مشترک",
         "refresh": "↻ تازه‌سازی",
         "top": "⬆ {label}",
         "remove": "✖ حذف",
+        "remove_named": "✖ حذف {label}",
         "remove_confirm": "حذف {label}؟",
         "keep": "نگه‌دار",
         "answer_top": "از این پس اول امتحان می‌شود.",
@@ -9130,16 +9131,11 @@ async def _codex_panel_section(
             lines.append(
                 "   " + panel["now"].format(meter=_codex_meter_text(usage.primary, panel))
             )
-    lines += ["", panel["footer_own" if owner_id else "footer_shared"]]
-
     def button(label, verb, account_id=None):
-        data = f"{CODEX_PANEL_CALLBACK_PREFIX}{language}:{scope}:{verb}"
-        return tg_compat.callback_button(
-            label, f"{data}:{account_id}" if account_id else data
-        )
+        return _codex_panel_button(language, scope, label, verb, account_id)
 
     rows = []
-    for account in accounts:
+    for index, account in enumerate(accounts):
         if confirm == account.account_id:
             rows.append(
                 [
@@ -9152,19 +9148,32 @@ async def _codex_panel_section(
                 ]
             )
             continue
+        if index == 0:
+            #: Already tried first: moving it up would do nothing.
+            rows.append(
+                [
+                    button(
+                        panel["remove_named"].format(label=account.label),
+                        "rm",
+                        account.account_id,
+                    )
+                ]
+            )
+            continue
         rows.append(
             [
                 button(panel["top"].format(label=account.label), "top", account.account_id),
                 button(panel["remove"], "rm", account.account_id),
             ]
         )
-    rows.append(
-        [
-            button(panel["add" if owner_id else "add_shared"], "add"),
-            button(panel["refresh"], "show"),
-        ]
-    )
     return lines, rows
+
+
+def _codex_panel_button(language, scope, label, verb, account_id=None):
+    data = f"{CODEX_PANEL_CALLBACK_PREFIX}{language}:{scope}:{verb}"
+    return tg_compat.callback_button(
+        label, f"{data}:{account_id}" if account_id else data
+    )
 
 
 async def _codex_login_panel(
@@ -9181,16 +9190,28 @@ async def _codex_login_panel(
     second section. CONFIRM asks, within CONFIRM_SCOPE (`u` or `s`), whether to
     remove that account.
     """
-    own_lines, own_rows = await _codex_panel_section(
+    panel = CODEX_PANEL_TEXT[language]
+    lines, rows = await _codex_panel_section(
         language, user_id, confirm=confirm if confirm_scope == "u" else None
     )
-    lines, rows = own_lines, own_rows
+    refresh = _codex_panel_button(language, "u", panel["refresh"], "show")
     if admin:
         shared_lines, shared_rows = await _codex_panel_section(
             language, None, confirm=confirm if confirm_scope == "s" else None
         )
-        lines = own_lines + ["", "―――", ""] + shared_lines
-        rows = own_rows + shared_rows
+        lines += [""] + shared_lines
+        rows += shared_rows
+        lines += ["", panel["footer"], panel["footer_provider"]]
+        rows += [
+            [
+                _codex_panel_button(language, "u", panel["add_own"], "add"),
+                _codex_panel_button(language, "s", panel["add_shared"], "add"),
+            ],
+            [refresh],
+        ]
+    else:
+        lines += ["", panel["footer"]]
+        rows.append([_codex_panel_button(language, "u", panel["add"], "add"), refresh])
     return "\n".join(lines), rows
 
 
