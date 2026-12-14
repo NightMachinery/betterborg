@@ -118,54 +118,14 @@ class ProviderWorkflowTests(unittest.IsolatedAsyncioTestCase):
             await stt.antigravity_provider_handler(event)
             self.assertEqual(stt.get_provider_choice(7), stt_providers.ANTIGRAVITY)
 
-    async def test_audio_visual_setting_defaults_on_and_preserves_other_preferences(
-        self,
-    ):
-        self.saved[7] = {"provider": "vertex", "provider_models": {"vertex": "auto"}}
-        self.assertTrue(stt.get_discard_audio_visuals(7))
-        await stt.settings_handler(self.event())
-        self.assertIn("**On**", self.info.await_args.args[1])
-        off = self.event("audio_visuals:off")
-        await stt.provider_callback_handler(off)
-        self.assertFalse(stt.get_discard_audio_visuals(7))
-        self.assertIn("**Off**", off.edit.await_args.args[0])
-        self.assertEqual(self.saved[7]["provider_models"], {"vertex": "auto"})
-        stt.set_provider_choice(7, "gemini")
-        self.assertFalse(stt.get_discard_audio_visuals(7))
-        self.assertTrue(stt.get_discard_audio_visuals(8))
-        await stt.provider_callback_handler(self.event("audio_visuals:on"))
-        self.assertTrue(stt.get_discard_audio_visuals(7))
-
-    async def test_audio_visual_setting_checks_ownership_scope_and_save_failure(self):
-        foreign = self.event("audio_visuals:off")
-        foreign.sender_id = 8
-        group = self.event("audio_visuals:off", private=False)
-        for event in (foreign, group):
-            await stt.provider_callback_handler(event)
-            self.assertTrue(event.answer.await_args.kwargs["alert"])
-            self.assertEqual(self.saved, {})
-        with patch.object(stt._prefs_storage, "set", return_value=False):
-            failed = self.event("audio_visuals:off")
-            await stt.provider_callback_handler(failed)
-        self.assertIn("could not be saved", failed.answer.await_args.args[0])
-        failed.edit.assert_not_awaited()
-        await stt.settings_handler(self.event(private=False))
+    async def test_an_old_visuals_button_says_the_setting_is_gone(self):
+        old = self.event("audio_visuals:off")
+        await stt.provider_callback_handler(old)
+        self.assertIn("no longer exists", old.answer.await_args.args[0])
+        old.edit.assert_not_awaited()
         self.assertEqual(self.saved, {})
 
-    async def test_job_snapshots_audio_visual_preference(self):
-        audio = stt.llm.Attachment(content=b"OggS", type="audio/ogg")
-        with patch.object(stt.stt_models, "load_media_model"), patch.object(
-            stt.llm_util, "create_attachments_from_dir", return_value=[audio]
-        ):
-            default = stt.prepare_stt_job("/tmp/synthetic", user_id=7)
-            stt.set_discard_audio_visuals(7, False)
-            opted_out = stt.prepare_stt_job("/tmp/synthetic", user_id=7)
-        self.assertTrue(default.discard_audio_visuals)
-        self.assertFalse(opted_out.discard_audio_visuals)
-
-    async def test_audio_visual_filter_applies_to_vertex_and_speech_reader_fallback(
-        self,
-    ):
+    async def test_a_stray_visual_field_is_never_shown(self):
         audio = stt.llm.Attachment(content=b"OggS", type="audio/ogg")
         raw = json.dumps({"transcription": "hello", "visual_description": "a scene"})
         job = stt.SttJob(
@@ -174,9 +134,12 @@ class ProviderWorkflowTests(unittest.IsolatedAsyncioTestCase):
             attachments=[audio],
             provider="vertex",
         )
-        with patch.object(
-            stt_providers, "transcribe_vertex", AsyncMock(return_value=raw)
-        ), patch.object(stt.redis_util, "get_and_renew", AsyncMock(return_value=None)):
+        with (
+            patch.object(
+                stt_providers, "transcribe_vertex", AsyncMock(return_value=raw)
+            ),
+            patch.object(stt.redis_util, "get_and_renew", AsyncMock(return_value=None)),
+        ):
             result = await stt.run_stt_job(job, user_id=7, status_message=None)
         self.assertEqual(result.text, "hello")
         self.assertEqual(result.raw, raw)
@@ -255,9 +218,15 @@ class ProviderWorkflowTests(unittest.IsolatedAsyncioTestCase):
         self.validate.side_effect = httpx.ConnectError(f"refused while sending {key}")
         proxy = "http://user:synthetic-secret@127.0.0.1:2080"
         for admin in (False, True):
-            with self.subTest(admin=admin), patch.object(
-                stt.llm_util, "get_proxy_config_or_error", return_value=(proxy, None)
-            ), patch.object(stt.llm_util, "admin_private_chat_p", return_value=admin):
+            with (
+                self.subTest(admin=admin),
+                patch.object(
+                    stt.llm_util,
+                    "get_proxy_config_or_error",
+                    return_value=(proxy, None),
+                ),
+                patch.object(stt.llm_util, "admin_private_chat_p", return_value=admin),
+            ):
                 event = self.event()
                 await stt._start_key_setup(event, "vertex", switch=True)
                 await stt._submit_provider_key(event, "vertex", key)
@@ -354,8 +323,9 @@ class ProviderWorkflowTests(unittest.IsolatedAsyncioTestCase):
         await stt._start_key_setup(event, "vertex", switch=True)
         # UserStorage returns None on an unexpected write failure, False on timeout.
         for failed in (None, False):
-            with self.subTest(result=failed), patch.object(
-                stt._prefs_storage, "set", return_value=failed
+            with (
+                self.subTest(result=failed),
+                patch.object(stt._prefs_storage, "set", return_value=failed),
             ):
                 await stt._start_key_setup(event, "vertex", switch=True)
                 await stt._submit_provider_key(
@@ -426,19 +396,23 @@ class ProviderWorkflowTests(unittest.IsolatedAsyncioTestCase):
     ):
         stt.set_provider_choice(7, "vertex")
         stt.set_model_choice(7, "gemini/gemini-3.5-flash")
-        with patch.object(
-            stt.llm_util, "create_attachments_from_dir", return_value=[object()]
-        ), patch.object(stt.stt_models, "load_media_model") as load:
+        with (
+            patch.object(
+                stt.llm_util, "create_attachments_from_dir", return_value=[object()]
+            ),
+            patch.object(stt.stt_models, "load_media_model") as load,
+        ):
             job = stt.prepare_stt_job("/tmp/synthetic", user_id=7)
         load.assert_not_called()
         stt.set_provider_choice(7, "gemini")
         self.keys["vertex"] = "another-synthetic-key-000000"
-        with patch.object(
-            stt_providers,
-            "transcribe_vertex",
-            AsyncMock(return_value='{"transcription":"hello"}'),
-        ) as call, patch.object(
-            stt.redis_util, "get_and_renew", AsyncMock(return_value=None)
+        with (
+            patch.object(
+                stt_providers,
+                "transcribe_vertex",
+                AsyncMock(return_value='{"transcription":"hello"}'),
+            ) as call,
+            patch.object(stt.redis_util, "get_and_renew", AsyncMock(return_value=None)),
         ):
             answer = await stt.run_stt_job(job, user_id=7, status_message=None)
         self.assertEqual(answer.text, "hello")
@@ -469,22 +443,21 @@ class ProviderWorkflowTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_vertex_auto_falls_through_without_loading_ai_studio_models(self):
         models = stt_providers.PROVIDERS["vertex"].auto_models
-        with patch.object(
-            stt_providers,
-            "transcribe_vertex",
-            AsyncMock(
-                side_effect=[
-                    stt_providers.ProviderError("vertex", 404),
-                    '{"transcription":"hello"}',
-                ]
-            ),
-        ) as transcribe, patch.object(
-            stt.redis_util, "get_and_renew", AsyncMock(return_value=None)
-        ), patch.object(
-            stt.redis_util, "set_with_expiry", AsyncMock()
-        ), patch.object(
-            stt_models, "load_media_model"
-        ) as load:
+        with (
+            patch.object(
+                stt_providers,
+                "transcribe_vertex",
+                AsyncMock(
+                    side_effect=[
+                        stt_providers.ProviderError("vertex", 404),
+                        '{"transcription":"hello"}',
+                    ]
+                ),
+            ) as transcribe,
+            patch.object(stt.redis_util, "get_and_renew", AsyncMock(return_value=None)),
+            patch.object(stt.redis_util, "set_with_expiry", AsyncMock()),
+            patch.object(stt_models, "load_media_model") as load,
+        ):
             answer = await stt._transcribe_with_retry(
                 models=models,
                 attachments=[],
@@ -508,13 +481,13 @@ class ProviderWorkflowTests(unittest.IsolatedAsyncioTestCase):
         audio = stt_models.AudioInputs(
             audio=[stt_models.AudioInput("audio/ogg", b"OggS")]
         )
-        with patch.object(
-            stt_models, "audio_inputs", AsyncMock(return_value=audio)
-        ), patch.object(
-            stt_models, "transcribe", AsyncMock(return_value="hello")
-        ) as speech, patch.object(
-            stt_providers, "transcribe_vertex", AsyncMock()
-        ) as media:
+        with (
+            patch.object(stt_models, "audio_inputs", AsyncMock(return_value=audio)),
+            patch.object(
+                stt_models, "transcribe", AsyncMock(return_value="hello")
+            ) as speech,
+            patch.object(stt_providers, "transcribe_vertex", AsyncMock()) as media,
+        ):
             answer = await stt._transcribe_with_retry(
                 models=["gemini/gemini-3.5-transcribe"],
                 attachments=[],
@@ -542,11 +515,12 @@ class ProviderWorkflowTests(unittest.IsolatedAsyncioTestCase):
         job = stt.SttJob(
             models=[], api_key=self.keys["vertex"], attachments=[], provider="vertex"
         )
-        with patch.object(stt, "prepare_stt_job", return_value=job), patch.object(
-            stt, "run_stt_job", AsyncMock(side_effect=error)
-        ), patch.object(stt, "_show_stt_status", AsyncMock()) as status, patch.object(
-            stt.llm_util, "handle_llm_error", AsyncMock()
-        ) as generic:
+        with (
+            patch.object(stt, "prepare_stt_job", return_value=job),
+            patch.object(stt, "run_stt_job", AsyncMock(side_effect=error)),
+            patch.object(stt, "_show_stt_status", AsyncMock()) as status,
+            patch.object(stt.llm_util, "handle_llm_error", AsyncMock()) as generic,
+        ):
             await stt.llm_stt(cwd="/tmp/synthetic", event=event, log=False)
         status.assert_awaited_once_with(event.reply.return_value, str(error))
         self.assertIn("Check it with /provider", status.await_args.args[1])
@@ -730,11 +704,14 @@ class VertexAutoTests(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_images_never_reach_transcribe(self):
-        with patch.object(
-            stt_providers,
-            "transcribe_vertex",
-            AsyncMock(side_effect=[REFUSED_ON_VERTEX, REFUSED_ON_VERTEX]),
-        ) as media, patch.object(stt_models, "transcribe", AsyncMock()) as speech:
+        with (
+            patch.object(
+                stt_providers,
+                "transcribe_vertex",
+                AsyncMock(side_effect=[REFUSED_ON_VERTEX, REFUSED_ON_VERTEX]),
+            ) as media,
+            patch.object(stt_models, "transcribe", AsyncMock()) as speech,
+        ):
             with self.assertRaises(stt.SttModelRefusedError):
                 await stt._transcribe_with_retry(
                     models=_vertex_auto(),
@@ -755,14 +732,14 @@ class VertexAutoTests(unittest.IsolatedAsyncioTestCase):
         sound = stt_models.AudioInputs(
             audio=[stt_models.AudioInput("audio/ogg", b"OggS")], silent=[self.image]
         )
-        with patch.object(
-            stt_providers,
-            "transcribe_vertex",
-            AsyncMock(side_effect=[REFUSED_ON_VERTEX, REFUSED_ON_VERTEX]),
-        ) as media, patch.object(
-            stt_models, "audio_inputs", AsyncMock(return_value=sound)
-        ), patch.object(
-            stt_models, "transcribe", AsyncMock(return_value="hello")
+        with (
+            patch.object(
+                stt_providers,
+                "transcribe_vertex",
+                AsyncMock(side_effect=[REFUSED_ON_VERTEX, REFUSED_ON_VERTEX]),
+            ) as media,
+            patch.object(stt_models, "audio_inputs", AsyncMock(return_value=sound)),
+            patch.object(stt_models, "transcribe", AsyncMock(return_value="hello")),
         ):
             answer = await stt.run_stt_job(job, user_id=7, status_message=None)
         self.assertEqual(media.await_count, 2)

@@ -35,16 +35,12 @@ Follow these synthesis rules:
 
             - **Prohibited Content:** You MUST NOT include timestamps, explanatory notes (e.g., "[music playing]"), or any commentary in the transcription text.
 
-2.  **`visual_description` field**:
-    - If any of the files are videos, provide a combined, flowing description of their key visual elements in this field. Ignore the visuals for all other file types.
-    - If there are NO videos, this field MUST be `null`.
-
-3.  **`output_type` field**:
+2.  **`output_type` field**:
     - Set to "transcript" if any audio or video files are present.
     - Set to "ocr" if ONLY image files are present.
     - Set to "none" if no text/speech can be extracted from any file.
 
-4.  **Failures**:
+3.  **Failures**:
     - If all files are unintelligible or empty, set `transcription` to an empty string, `output_type` to "none", and optionally provide a reason in `error_message`.
 
 Do not add any commentary, apologies, or text outside of the final JSON object.
