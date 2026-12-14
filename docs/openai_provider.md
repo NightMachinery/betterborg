@@ -71,12 +71,19 @@ delivery of App Server image results to Telegram.
 
 ### Pilot setup
 
-In the bot's private chat, send `/Codex_Login` or tap **Connect ChatGPT** in
-`/ChatGPT_Quickstart`. Open the sign-in button in the browser and enter the
+In the bot's private chat, send `/Codex_Login` (or tap **Connect ChatGPT** in
+`/ChatGPT_Quickstart`). `/Codex_Login` opens a panel of your ChatGPT accounts;
+tap **➕ Add account**, open the sign-in button in the browser and enter the
 code from your private chat within 15 minutes. The bot edits the sign-in
 message and selects your personal plan after you approve. If OpenAI requires
 it, enable device-code authorization in ChatGPT security settings.
 [Codex authentication](https://learn.chatgpt.com/docs/auth)
+
+You can link several ChatGPT accounts. They form your personal pool: requests
+use the first account that is not over its usage limit and move to the next
+when it runs out, exactly like the bot's shared pool. The panel shows each
+account's usage and lets you reorder or remove them. See
+[Codex accounts](codex_pool.md).
 
 Choose GPT Sol or GPT Astra in the quickstart and tap **Send a test message**.
 The test sends one short prompt with low reasoning effort.
@@ -84,10 +91,12 @@ The test sends one short prompt with low reasoning effort.
 
 The provider shows reported input, cached and output tokens under each
 answer. Image requests with `.i` and web search use OpenAI-hosted tools.
-When the linked plan reaches its limit, the request stops on that account.
+When one linked account reaches its limit, the request moves to your next
+account; it fails only when all of them are spent.
 
-Use `/ChatGPT_Logout` to disconnect the account from Betterborg. You can
-also revoke the connection in ChatGPT settings.
+Use `/ChatGPT_Logout` to disconnect all your accounts from Betterborg and
+revoke their sign-ins. The panel's **✖ Remove** forgets one account in the bot
+only; you can also revoke connections in ChatGPT settings.
 
 Existing preview links keep working. `/ChatGPT_Preview_Login` opens the
 original dynamic OAuth and loopback flow. This preview has a 48 KiB request
@@ -111,7 +120,7 @@ restart agrees (a process without Redis remembers in memory):
   uses that key, directly or shared, skips it together.
 - That Codex is over its usage limit, until its reset: that is, every
   account of the shared pool is, and the reset is the earliest among them
-  ([Shared Codex accounts](codex_pool.md)). Each pool account's own limit is
+  ([Codex accounts](codex_pool.md)). Each pool account's own limit is
   kept the same way. The Luna Reserve has its own meter and does not count.
 
 Only the auto providers consult the memory when choosing a backend. If every

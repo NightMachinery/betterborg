@@ -172,7 +172,7 @@ trusted-chat rules still apply to model and image access independently.
 
 The pool's allowance is shared by every Codex user. A request that hits one
 account's limit moves to the next account in the pool
-([Shared Codex accounts](codex_pool.md)). When every account is spent, it is
+([Codex accounts](codex_pool.md)). When every account is spent, it is
 retried automatically on the Luna
 Reserve, which is metered separately, and the reply says when an answer came
 from there. Only if the Reserve is unavailable or also spent does the bot show
@@ -201,9 +201,10 @@ authorization snapshot; toggles affect subsequent requests.
 
 - Install `requirements.txt` in the same Python environment that runs
   `stdborg.py`.
-- Have a bot admin send `/Codex_Login` in the chat bot's private chat to add
-  a ChatGPT account to the shared pool. Add several to rotate between them
-  when one runs out. See [Shared Codex accounts](codex_pool.md).
+- Have a bot admin send `/Codex_Login` in the chat bot's private chat and tap
+  **➕ Add shared account** to add a ChatGPT account to the shared pool. Add
+  several to rotate between them when one runs out. See
+  [Codex accounts](codex_pool.md).
 
 The bot does not read the host's `~/.codex/auth.json`, so the Codex CLI need
 not be installed or logged in.
