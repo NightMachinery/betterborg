@@ -500,16 +500,16 @@ async def transcribe_gpt(
                 await quota.mark_codex_spent(exc.usage_limit.resets_at)
                 last_error = exc
         elif backend == openai_providers.CHATGPT_PLAN:
+            if await asyncio.to_thread(chatgpt_plan.device_linked, user_id):
+                #: The user's own pool; it rotates across the accounts.
+                return await respond(backend, codex_owner=user_id)
             try:
-                token, account = await asyncio.to_thread(
-                    chatgpt_plan.credentials, user_id
-                )
+                token = (
+                    await asyncio.to_thread(chatgpt_plan.credentials, user_id)
+                )[0]
             except chatgpt_plan.PlanError:
                 raise GptTranscriptionError(PLAN_CONNECT_NEEDED) from None
-            credentials = {"plan_token": token}
-            if account is not None:
-                credentials["plan_account_id"] = account
-            return await respond(backend, **credentials)
+            return await respond(backend, plan_token=token)
         elif backend is not None:
             raise ValueError(f"Unknown GPT backend: {backend!r}")
     raise last_error or GptTranscriptionError("No GPT backend is available.")

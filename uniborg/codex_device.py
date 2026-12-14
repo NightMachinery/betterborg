@@ -9,7 +9,6 @@ from dataclasses import dataclass
 import re
 import time
 from typing import Optional
-import uuid
 
 import httpx
 
@@ -59,6 +58,10 @@ def _response(response):
 
 
 async def start(user_id, *, pool=False):
+    if not pool:
+        from uniborg import codex_pool
+
+        await asyncio.to_thread(codex_pool._migrate, user_id)
     previous = (
         None
         if pool
@@ -169,21 +172,13 @@ def _record(payload, previous):
 
 
 def _save(login, payload):
-    if login.pool:
-        from uniborg import codex_pool
+    from uniborg import codex_pool
 
-        return codex_pool.add(owner_id=login.user_id, payload=payload)
-    subject, account = _verified_account(payload)
-    path = chatgpt_plan._path(login.user_id)
-    with chatgpt_plan._locked(path):
-        if chatgpt_plan._connection_identity(chatgpt_plan._read(path)) != login.previous:
-            raise chatgpt_plan.PlanError("Another operation changed this connection. Start again.")
-        if login.previous.get("subject", subject) != subject:
-            raise chatgpt_plan.PlanError("Disconnect the previous ChatGPT account before linking a different one.")
-        chatgpt_plan._write(path, _record(payload, {
-            "mode": "codex-device", "subject": subject, "account_id": account,
-            "client_id": CLIENT_ID, "link_id": uuid.uuid4().hex,
-        }))
+    return codex_pool.add(
+        owner_id=login.user_id, payload=payload,
+        user_id=None if login.pool else login.user_id,
+        previous_login=login.previous,
+    )
 
 
 def refresh(record):

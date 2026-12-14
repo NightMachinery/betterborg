@@ -8,7 +8,7 @@ import pytest
 import httpx
 
 from uniborg import chatgpt_plan as plan
-from uniborg import codex_device
+from uniborg import codex_device, codex_pool
 
 
 def token_payload(access, refresh):
@@ -127,7 +127,7 @@ def test_device_approval_binds_tokens_to_the_initiating_telegram_user(
     monkeypatch.setattr(codex_device.httpx, "AsyncClient", lambda **kwargs: factory(
         transport=httpx.MockTransport(respond), **kwargs,
     ))
-    monkeypatch.setattr(codex_device, "_verified_account", lambda payload: ("subject", "account"))
+    monkeypatch.setattr(codex_device, "verified_claims", lambda payload: codex_device.AccountClaims("subject", "account", None, None))
 
     async def authorize():
         await codex_device.complete(await codex_device.start(111))
@@ -135,8 +135,8 @@ def test_device_approval_binds_tokens_to_the_initiating_telegram_user(
     asyncio.run(authorize())
     assert len(requests) == 3
     assert plan.device_linked(111)
-    assert plan.credentials(111) == ("device-access", "account")
-    assert (credentials_dir / "111.json").stat().st_mode & 0o777 == 0o600
+    assert codex_pool.credentials("account", 111) == ("device-access", "account")
+    assert (credentials_dir / "111" / "account.json").stat().st_mode & 0o777 == 0o600
     assert not plan.linked(222)
 
 
@@ -147,7 +147,7 @@ def test_device_sign_in_cannot_overwrite_a_replaced_connection(credentials_dir, 
         plan._write(path, plan._token_record(token_payload("first", "refresh"), {
             "client_id": "oaiapp_first", "subject": "first", "link_id": "new",
         }))
-    monkeypatch.setattr(codex_device, "_verified_account", lambda payload: ("second", "account"))
+    monkeypatch.setattr(codex_device, "verified_claims", lambda payload: codex_device.AccountClaims("second", "account", None, None))
     with pytest.raises(plan.PlanError, match="changed this connection"):
         codex_device._save(login, token_payload("second", "device-refresh"))
     assert plan.credentials(111) == ("first", None)
