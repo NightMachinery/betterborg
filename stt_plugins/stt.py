@@ -67,7 +67,6 @@ BOT_COMMANDS = [
     {"command": "antigravity", "description": "Use Google Antigravity for transcription (admins)"},
     {"command": "antigravity_login", "description": "Connect Google Antigravity in DM (admins)"},
     {"command": "model", "description": "Choose the transcription model"},
-    {"command": "settings", "description": "Configure transcription output"},
     {"command": "stop", "description": "Stop a transcription, or all yours privately"},
 ]
 KNOWN_STRICT_COMMANDS = {"/rotatekeys"}  # Undocumented admin-only command; do not add to help.
@@ -199,10 +198,6 @@ class TranscriptionResult(BaseModel):
 
     transcription: str = Field(
         description="The combined verbatim audio transcription or OCR text from all files. Separate content from different files with '---'. Empty if no speech/text is found."
-    )
-    visual_description: Optional[str] = Field(
-        None,
-        description="For video(s) ONLY, a combined narrative of the key visual scenes from all videos. MUST be null otherwise.",
     )
     output_type: str = Field(
         "none",
@@ -751,16 +746,6 @@ def set_openai_backend(user_id: int, backend: str) -> None:
     _save_preferences(user_id, data)
 
 
-def get_discard_audio_visuals(user_id: int) -> bool:
-    return (_prefs().get(user_id) or {}).get("discard_audio_visuals", True)
-
-
-def set_discard_audio_visuals(user_id: int, enabled: bool) -> None:
-    data = _prefs().get(user_id) or {}
-    data["discard_audio_visuals"] = enabled
-    _save_preferences(user_id, data)
-
-
 @dataclass
 class SttJob:
     """A transcription that passed its checks: the key, models and files."""
@@ -770,7 +755,6 @@ class SttJob:
     api_key: str
     attachments: list
     provider: str = stt_providers.GEMINI
-    discard_audio_visuals: bool = True
     #: For a GPT model: whether the sender may use Codex, and their backend.
     codex_access: bool = False
     openai_backend: str = openai_providers.DEFAULT
@@ -844,7 +828,6 @@ def prepare_stt_job(
         api_key=api_key,
         attachments=attachments,
         provider=provider,
-        discard_audio_visuals=get_discard_audio_visuals(user_id),
         codex_access=codex_access,
         openai_backend=get_openai_backend(user_id),
     )
@@ -884,40 +867,37 @@ def _soundless_failure_reason(exception, provider: str) -> str:
     )
 
 
-def _audio_only(attachments) -> bool:
-    """Only positively identified audio files qualify for visual suppression."""
+_TRANSCRIPTION_KEY = re.compile(r'"transcription"\s*:\s*(?=")')
+
+
+def _salvaged_transcription(json_text: str) -> Optional[str]:
+    """The complete `transcription` string of a JSON answer cut off later on.
+
+    A model that runs away in another field hits its output limit and leaves
+    the JSON unfinished, though the transcript before it is whole.
+    """
+    match = _TRANSCRIPTION_KEY.search(json_text)
+    if match is None:
+        return None
     try:
-        return bool(attachments) and all(
-            (attachment.resolve_type() or "").startswith("audio/")
-            for attachment in attachments
-        )
-    except Exception:
-        return False
+        value, _ = json.JSONDecoder().raw_decode(json_text, match.end())
+    except json.JSONDecodeError:
+        return None
+    return value if isinstance(value, str) and value.strip() else None
 
 
-def format_transcription(
-    json_response_text: str, *, italics_marker: str, discard_visuals: bool = False
-) -> str:
+def format_transcription(json_response_text: str, *, italics_marker: str) -> str:
     """The model's JSON answer as the message the user gets."""
     final_output_message = ""
+    clean_json_text = (
+        json_response_text.strip().removeprefix("```json").removesuffix("```").strip()
+    )
     try:
-        clean_json_text = (
-            json_response_text.strip()
-            .removeprefix("```json")
-            .removesuffix("```")
-            .strip()
-        )
-        # The entire data blob is our result object
-        result_data = json.loads(clean_json_text)
-        result = TranscriptionResult.model_validate(result_data)
+        result = TranscriptionResult.model_validate(json.loads(clean_json_text))
 
         output_parts = []
         if result.transcription:
-            # output_parts.append(f"**Transcription:**\n{result.transcription}")
             output_parts.append(f"{result.transcription}")
-
-        if result.visual_description and not discard_visuals:
-            output_parts.append(f"\n**Visuals:**\n{result.visual_description}")
 
         if not output_parts:
             message = result.error_message or "[No speech or text detected]"
@@ -925,9 +905,13 @@ def format_transcription(
 
         final_output_message = "\n\n".join(output_parts)
 
-    except (json.JSONDecodeError, Exception) as parse_error:
+    except Exception as parse_error:
         print(f"Error parsing model's JSON response: {parse_error}")
-        final_output_message = f"**Could not parse structured response, showing raw output:**\n\n```json\n{json_response_text}\n```"
+        salvaged = _salvaged_transcription(clean_json_text)
+        if salvaged is not None:
+            final_output_message = salvaged
+        else:
+            final_output_message = f"**Could not parse structured response, showing raw output:**\n\n```json\n{json_response_text}\n```"
 
     return (
         final_output_message
@@ -962,7 +946,7 @@ async def run_stt_job(
         except antigravity.AntigravityError as exc:
             raise SttRequestError(str(exc)) from None
         return Transcription(
-            text=format_transcription(raw, italics_marker=italics_marker, discard_visuals=True),
+            text=format_transcription(raw, italics_marker=italics_marker),
             raw=raw, model_name=job.models[0],
         )
     # Route this request's Gemini traffic through GEMINI_SPECIAL_HTTP_PROXY if configured.
@@ -1003,11 +987,7 @@ async def run_stt_job(
     finally:
         llm_util.reset_llm_gemini_proxy(proxy_token)
     if not stt_models.is_speech_model(answer.model_name):
-        text = format_transcription(
-            answer.raw,
-            italics_marker=italics_marker,
-            discard_visuals=job.discard_audio_visuals and _audio_only(job.attachments),
-        )
+        text = format_transcription(answer.raw, italics_marker=italics_marker)
         return Transcription(text=text, raw=answer.raw, model_name=answer.model_name)
     parts = []
     if answer.heard:
@@ -1028,12 +1008,7 @@ async def run_stt_job(
         )
     if soundless is not None:
         parts.append(
-            format_transcription(
-                soundless.raw,
-                italics_marker=italics_marker,
-                discard_visuals=job.discard_audio_visuals
-                and _audio_only(answer.silent),
-            )
+            format_transcription(soundless.raw, italics_marker=italics_marker)
         )
         raws.append(soundless.raw)
         model_names.append(soundless.model_name)
@@ -1076,11 +1051,7 @@ async def _run_gpt_job(
             )
     except stt_providers.GptTranscriptionError as exc:
         raise SttRequestError(str(exc)) from None
-    text = format_transcription(
-        raw,
-        italics_marker=italics_marker,
-        discard_visuals=job.discard_audio_visuals and _audio_only(job.attachments),
-    )
+    text = format_transcription(raw, italics_marker=italics_marker)
     if route.note:
         text += f"\n\n{italics_marker}{route.note}{italics_marker}"
     return Transcription(text=text, raw=raw, model_name=label)
@@ -1603,48 +1574,6 @@ async def antigravity_provider_handler(event):
     await llm_util.send_info_message(event, text, parse_mode=None, reply_to=False)
 
 
-async def _show_settings_panel(event, *, edit=False):
-    enabled = get_discard_audio_visuals(event.sender_id)
-    text = (
-        "**Transcription settings**\n\n"
-        f"Discard audio-only visuals: **{'On' if enabled else 'Off'}**\n\n"
-        "When on (the default), discard the model's visual description if every "
-        "attachment is audio. This prevents hallucinated visuals in audio-only "
-        "answers. Videos, images and mixed albums keep their existing behavior. "
-        "Applies to both API providers and their guest transcriptions."
-    )
-    buttons = [
-        [
-            _provider_button(
-                event.sender_id,
-                "Turn off" if enabled else "Turn on",
-                "audio_visuals:off" if enabled else "audio_visuals:on",
-            )
-        ]
-    ]
-    if edit:
-        try:
-            await event.edit(text, buttons=buttons, parse_mode="md", link_preview=False)
-        except errors.MessageNotModifiedError:
-            pass
-    else:
-        await llm_util.send_info_message(
-            event,
-            text,
-            buttons=buttons,
-            parse_mode="md",
-            link_preview=False,
-            reply_to=False,
-        )
-
-
-@borg.on(events.NewMessage(pattern=r"(?i)^/settings(?:@\w+)?\s*$"))
-async def settings_handler(event):
-    if await _require_private_setup(event):
-        _cancel_key_setup(event.sender_id)
-        await _show_settings_panel(event)
-
-
 @borg.on(events.CallbackQuery(pattern=PROVIDER_CALLBACK_PREFIX.encode()))
 @callback_util.hold_bare_answers
 async def provider_callback_handler(event):
@@ -1656,14 +1585,8 @@ async def provider_callback_handler(event):
     if not getattr(event, "is_private", False):
         await event.answer("Open /provider in our private chat.", alert=True)
         return
-    if action in ("audio_visuals:on", "audio_visuals:off"):
-        try:
-            set_discard_audio_visuals(event.sender_id, action == "audio_visuals:on")
-        except SttRequestError as exc:
-            await event.answer(str(exc), alert=True)
-            return
-        await event.answer("Transcription setting saved.")
-        await _show_settings_panel(event, edit=True)
+    if action.startswith("audio_visuals:"):
+        await event.answer("This setting no longer exists.", alert=True)
         return
     if action.startswith("cancel:"):
         setup = _key_setups.get(event.sender_id)
@@ -1761,7 +1684,6 @@ Here's how to use me:
 - `/antigravity`: Switches to Google Antigravity for admins.
 - `/antigravity_login`: Connects Google for Chat, Transcribe, and Imagine.
 - `/model`: Chooses the transcription model.
-- `/settings`: Discards visual descriptions for audio-only media by default; turn this off to keep them.
 - `/stop` or `.stop`: Reply to a transcription or its progress message to stop it, including in guest chats. Without a reply in my private chat, stops all your running transcriptions, including guest jobs. Only you can stop your jobs.
 """
     await event.reply(help_text, link_preview=False)

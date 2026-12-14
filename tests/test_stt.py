@@ -75,7 +75,6 @@ class LlmSttTests(unittest.TestCase):
         model=None,
         choice=stt_models.AUTO,
         speech=None,
-        discard_audio_visuals=True,
     ):
         status = SimpleNamespace(id=2)
         event = SimpleNamespace(
@@ -90,11 +89,6 @@ class LlmSttTests(unittest.TestCase):
                 patch.object(stt, "get_effective_gemini_api_key", return_value=api_key)
             )
             enter(patch.object(stt, "get_model_choice", return_value=choice))
-            enter(
-                patch.object(
-                    stt, "get_discard_audio_visuals", return_value=discard_audio_visuals
-                )
-            )
             for name in ("get_and_renew", "set_with_expiry"):
                 enter(patch.object(stt.redis_util, name, AsyncMock(return_value=None)))
             if speech is not None:
@@ -145,70 +139,29 @@ class LlmSttTests(unittest.TestCase):
         self.assertEqual(edit.kwargs["api_keys"], {"gemini": "key"})
         self.assertEqual(edit.kwargs["reply_to"], calls.event.message)
 
-    def test_a_video_gets_its_visuals_and_silence_says_so(self):
-        visuals = self.run_stt(
+    def test_a_video_gets_its_transcript_only_and_silence_says_so(self):
+        video = self.run_stt(
             outcome=json.dumps({"transcription": "hi", "visual_description": "a cat"}),
             attachments=(_attachment(b"video", "video/mp4"),),
         )
         silent = self.run_stt(outcome=json.dumps({"transcription": ""}))
 
-        self.assertEqual(visuals.edit.await_args.args[1], "hi\n\n\n**Visuals:**\na cat")
+        self.assertEqual(video.edit.await_args.args[1], "hi")
         self.assertEqual(
             silent.edit.await_args.args[1], "__[No speech or text detected]__"
         )
 
-    def test_audio_only_visuals_are_discarded_by_default(self):
-        audio = _attachment(b"OggS", "audio/ogg")
-        for transcript, expected in (
-            ("hello", "hello"),
-            ("", "__[No speech or text detected]__"),
-        ):
-            with self.subTest(transcript=transcript):
-                calls = self.run_stt(
-                    attachments=(audio, audio),
-                    outcome=json.dumps(
-                        {
-                            "transcription": transcript,
-                            "visual_description": "hallucinated scene",
-                        }
-                    ),
-                )
-                self.assertEqual(calls.edit.await_args.args[1], expected)
-
-    def test_disabling_the_setting_and_non_audio_media_keep_visuals(self):
-        audio = _attachment(b"OggS", "audio/ogg")
-        image = _attachment(b"image", "image/png")
-        video = _attachment(b"video", "video/mp4")
-        unknown = SimpleNamespace(resolve_type=lambda: None)
-        for attachments, enabled in (
-            ((audio,), False),
-            ((image,), True),
-            ((audio, image), True),
-            ((audio, video), True),
-            ((audio, unknown), True),
-        ):
-            with self.subTest(attachments=attachments, enabled=enabled):
-                calls = self.run_stt(
-                    attachments=attachments,
-                    discard_audio_visuals=enabled,
-                    outcome=json.dumps(
-                        {
-                            "transcription": "hello",
-                            "visual_description": "a scene",
-                        }
-                    ),
-                )
-                self.assertEqual(
-                    calls.edit.await_args.args[1], "hello\n\n\n**Visuals:**\na scene"
-                )
-
-    def test_unidentified_media_does_not_qualify_as_audio_only(self):
-        def cannot_resolve():
-            raise ValueError("unknown media")
-
-        unknown = SimpleNamespace(resolve_type=cannot_resolve)
-        self.assertFalse(stt._audio_only([unknown]))
-        self.assertFalse(stt._audio_only([]))
+    def test_a_cut_off_answer_still_shows_its_complete_transcript(self):
+        cut = '{"transcription": "سلام \\"دوست\\"\\nخوبی؟", "visual_description": "on and on and'
+        self.assertEqual(
+            stt.format_transcription(cut, italics_marker="__"),
+            'سلام "دوست"\nخوبی؟',
+        )
+        unfinished = '{"transcription": "hello and then'
+        self.assertIn(
+            "Could not parse",
+            stt.format_transcription(unfinished, italics_marker="__"),
+        )
 
     def test_unparseable_output_is_shown_raw(self):
         calls = self.run_stt(outcome="not json")
@@ -245,8 +198,11 @@ class LlmSttTests(unittest.TestCase):
 
     def test_an_unreachable_api_blames_the_server_and_names_the_proxy(self):
         failure = httpx.ConnectError("All connection attempts failed")
-        with patch.object(stt.asyncio, "sleep", AsyncMock()), patch.object(
-            stt.llm_util, "gemini_proxy_url", return_value="http://127.0.0.1:2080"
+        with (
+            patch.object(stt.asyncio, "sleep", AsyncMock()),
+            patch.object(
+                stt.llm_util, "gemini_proxy_url", return_value="http://127.0.0.1:2080"
+            ),
         ):
             calls = self.run_stt(outcome=failure)
 
@@ -284,7 +240,7 @@ class ModelChoiceTests(unittest.TestCase):
 
     def test_flash_lite_reads_what_the_speech_model_cannot_hear(self):
         image = _attachment(b"\x89PNG", "image/png")
-        model = _Model(json.dumps({"transcription": "", "visual_description": "a cat"}))
+        model = _Model(json.dumps({"transcription": "a sign: OPEN"}))
         calls = self.run_stt(
             choice="gemini/gemini-3.5-transcribe",
             attachments=(_attachment(b"OggS", "audio/ogg"), image),
@@ -295,7 +251,7 @@ class ModelChoiceTests(unittest.TestCase):
         self.assertEqual(
             calls.edit.await_args.args[1],
             "Hello there.\n\n⚠️ __3.5 Transcribe hears speech only, so Flash Lite "
-            "Latest read the file without sound:__\n\n\n**Visuals:**\na cat",
+            "Latest read the file without sound:__\n\na sign: OPEN",
         )
         (audio,) = calls.speech.await_args.kwargs["audio"]
         self.assertEqual(audio.data, b"OggS")
@@ -704,7 +660,9 @@ class GuestSttTests(unittest.TestCase):
     def test_antigravity_guest_uses_only_the_allowed_callers_link(self):
         with (
             patch.object(stt, "get_provider_choice", return_value="antigravity"),
-            patch.object(stt.util, "is_admin_by_id", side_effect=lambda uid: uid == CALLER),
+            patch.object(
+                stt.util, "is_admin_by_id", side_effect=lambda uid: uid == CALLER
+            ),
             patch.object(stt.antigravity, "linked", return_value=True) as linked,
             patch.object(stt, "ANTIGRAVITY_STT_GUESTS", True),
         ):
@@ -733,9 +691,11 @@ class GuestSttTests(unittest.TestCase):
         ):
             self.assertIsNone(stt._antigravity_stt_access_error(group))
             self.assertIsNotNone(stt._antigravity_stt_access_error(guest))
-            self.assertIsNotNone(stt._antigravity_stt_access_error(
-                SimpleNamespace(is_group=True, sender_id=-CALLER)
-            ))
+            self.assertIsNotNone(
+                stt._antigravity_stt_access_error(
+                    SimpleNamespace(is_group=True, sender_id=-CALLER)
+                )
+            )
 
     def test_a_voice_note_of_an_album_says_only_it_was_transcribed(self):
         self.run_query(
@@ -753,13 +713,13 @@ class GuestSttTests(unittest.TestCase):
         )
 
     def test_vertex_guest_uses_the_callers_vertex_key_and_models(self):
-        with patch.object(
-            stt, "get_provider_choice", return_value="vertex"
-        ), patch.object(
-            stt.llm_db, "get_api_key", return_value="synthetic-vertex-caller-key"
-        ), patch.object(
-            stt_models, "load_media_model"
-        ) as load:
+        with (
+            patch.object(stt, "get_provider_choice", return_value="vertex"),
+            patch.object(
+                stt.llm_db, "get_api_key", return_value="synthetic-vertex-caller-key"
+            ),
+            patch.object(stt_models, "load_media_model") as load,
+        ):
             self.run_query(_query(f"@{BOT_USERNAME}", reference_media=_voice()))
         ((job, user_id),) = self.jobs
         self.assertEqual(job.provider, "vertex")
@@ -776,9 +736,10 @@ class GuestSttTests(unittest.TestCase):
 
     def test_vertex_guest_api_errors_show_only_the_safe_status_message(self):
         error = stt.stt_providers.ProviderError("vertex", 403)
-        with patch.object(
-            stt, "run_stt_job", AsyncMock(side_effect=error)
-        ), patch.object(stt.llm_util, "handle_llm_error", AsyncMock()) as generic:
+        with (
+            patch.object(stt, "run_stt_job", AsyncMock(side_effect=error)),
+            patch.object(stt.llm_util, "handle_llm_error", AsyncMock()) as generic,
+        ):
             self.run_query(_query(f"@{BOT_USERNAME}", reference_media=_voice()))
         self.assertEqual(self.edits[-1]["text"], str(error))
         generic.assert_not_awaited()
@@ -835,9 +796,10 @@ class GuestSttTests(unittest.TestCase):
         def refuse(*args, **kwargs):
             raise AssertionError("an admin must not be counted")
 
-        with patch.object(
-            stt.util, "isAdmin", AsyncMock(return_value=True)
-        ), patch.object(stt, "_guest_limiter", SimpleNamespace(allow=refuse)):
+        with (
+            patch.object(stt.util, "isAdmin", AsyncMock(return_value=True)),
+            patch.object(stt, "_guest_limiter", SimpleNamespace(allow=refuse)),
+        ):
             self.run_query(_query(f"@{BOT_USERNAME}", reference_media=_voice()))
 
         self.assertEqual(len(self.jobs), 1)
