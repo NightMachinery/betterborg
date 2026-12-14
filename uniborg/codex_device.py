@@ -6,25 +6,31 @@ adds an account to the shared Codex pool (`codex_pool`).
 
 import asyncio
 from dataclasses import dataclass
-import re
 import time
-from typing import Optional
 
 import httpx
 
+from codexsub import auth as _auth
 from uniborg import chatgpt_plan
 
 
-ISSUER = chatgpt_plan.ISSUER
-CLIENT_ID = "app_EMoamEEZ73f0CkXaXp7hrann"  # Public identifier from the Codex client.
-DEVICE_URL = f"{ISSUER}/codex/device"
-DEVICE_API = f"{ISSUER}/api/accounts/deviceauth"
-TOKEN_URL = f"{ISSUER}/oauth/token"
-BACKEND_URL = "https://chatgpt.com/backend-api/codex"
-AUTH_CLAIM = "https://api.openai.com/auth"
-LOGIN_TIMEOUT = 15 * 60
+#: The device login itself (endpoints, the Codex client id, claims, token
+#: records and refresh) is codexsub's; this module adds the Telegram flows.
+ISSUER = _auth.ISSUER
+CLIENT_ID = _auth.CLIENT_ID
+DEVICE_URL = _auth.DEVICE_URL
+DEVICE_API = _auth.DEVICE_API
+TOKEN_URL = _auth.TOKEN_URL
+BACKEND_URL = _auth.BACKEND_URL
+AUTH_CLAIM = _auth.AUTH_CLAIM
+LOGIN_TIMEOUT = _auth.LOGIN_TIMEOUT
 CONNECT_NEEDED = "Reconnect your ChatGPT account with /Codex_Login in my private chat."
-USER_CODE = re.compile(r"[A-Z0-9-]{4,24}")
+USER_CODE = _auth.USER_CODE
+
+_value = _auth._value
+_response = _auth._response
+AccountClaims = _auth.AccountClaims
+_record = _auth.token_record
 
 
 @dataclass(frozen=True, repr=False)
@@ -37,24 +43,6 @@ class DeviceLogin:
     deadline: float
     #: Adds the account to the shared Codex pool instead of linking a plan.
     pool: bool = False
-
-
-def _value(data, name, limit=16384):
-    value = data.get(name)
-    if not isinstance(value, str) or not value or len(value) > limit:
-        raise chatgpt_plan.PlanError("OpenAI returned an invalid Codex login response.")
-    return value
-
-
-def _response(response):
-    try:
-        response.raise_for_status()
-        value = response.json()
-    except (httpx.HTTPError, ValueError):
-        raise chatgpt_plan.PlanError("OpenAI could not complete the Codex sign-in request.") from None
-    if not isinstance(value, dict):
-        raise chatgpt_plan.PlanError("OpenAI returned an invalid Codex login response.")
-    return value
 
 
 async def start(user_id, *, pool=False):
@@ -119,56 +107,13 @@ async def complete(login):
         raise
 
 
-@dataclass(frozen=True)
-class AccountClaims:
-    """Who a Codex login belongs to, from its verified ID token."""
-
-    subject: str
-    account_id: str
-    email: Optional[str] = None
-    plan_type: Optional[str] = None
-
-
 def verified_claims(payload) -> AccountClaims:
-    try:
-        claims = chatgpt_plan._verified_id_claims(_value(payload, "id_token"), CLIENT_ID)
-        subject = _value(claims, "sub", limit=256)
-        provider_claims = claims[AUTH_CLAIM]
-        account = _value(provider_claims, "chatgpt_account_id", limit=128)
-        if not re.fullmatch(r"[a-zA-Z0-9_-]+", account):
-            raise ValueError
-    except (httpx.HTTPError, KeyError, AttributeError, ValueError):
-        raise chatgpt_plan.PlanError("OpenAI account verification failed.") from None
-    email = claims.get("email")
-    plan_type = provider_claims.get("chatgpt_plan_type")
-    return AccountClaims(
-        subject,
-        account,
-        email if isinstance(email, str) and len(email) <= 320 else None,
-        plan_type if isinstance(plan_type, str) and len(plan_type) <= 64 else None,
-    )
+    return _auth.verified_claims(payload)
 
 
 def _verified_account(payload):
     claims = verified_claims(payload)
     return claims.subject, claims.account_id
-
-
-def _record(payload, previous):
-    access = _value(payload, "access_token")
-    refresh = _value({**previous, **payload}, "refresh_token")
-    expires = payload.get("expires_in")
-    if type(expires) not in (int, float) or not 0 < expires <= 30 * 86400:
-        # Some native responses encode the expiry only in the access JWT.
-        import jwt
-        try:
-            expires = jwt.decode(access, options={"verify_signature": False})["exp"] - time.time()
-        except (jwt.PyJWTError, KeyError, TypeError, ValueError):
-            raise chatgpt_plan.PlanError("OpenAI returned incomplete Codex credentials.") from None
-        if not 0 < expires <= 30 * 86400:
-            raise chatgpt_plan.PlanError("OpenAI returned expired Codex credentials.")
-    return {**previous, "access_token": access, "refresh_token": refresh,
-            "expires_at": time.time() + expires}
 
 
 def _save(login, payload):
@@ -182,18 +127,4 @@ def _save(login, payload):
 
 
 def refresh(record):
-    try:
-        response = httpx.post(TOKEN_URL, data={
-            "grant_type": "refresh_token", "client_id": CLIENT_ID,
-            "refresh_token": record["refresh_token"],
-        }, timeout=15)
-    except httpx.HTTPError:
-        raise chatgpt_plan.PlanError("OpenAI sign-in is temporarily unavailable.") from None
-    if response.status_code in (400, 401, 403):
-        raise chatgpt_plan.PlanError(CONNECT_NEEDED)
-    payload = _response(response)
-    if payload.get("id_token") and _verified_account(payload) != (
-        record["subject"], record["account_id"]
-    ):
-        raise chatgpt_plan.PlanError(CONNECT_NEEDED)
-    return _record(payload, record)
+    return _auth.refresh(record, connect_needed=CONNECT_NEEDED, verify=verified_claims)

@@ -2,22 +2,27 @@
 
 The order, per-account records and quota memory are scoped to one pool.
 See docs/codex_pool.md for layout and rotation.
+
+Each pool is codexsub's `Pool` (shared with other apps) over the pool's
+directory; this module keeps BetterBorg's functions, wording, the migration of
+the old single personal account, and the Redis-backed usage-limit memory.
 """
 
-from dataclasses import dataclass
 from datetime import datetime
-import re
-import time
 from pathlib import Path
 from typing import Iterable, List, Optional, Tuple
 
+from codexsub.pool import Account, Pool
 from uniborg import chatgpt_plan, codex_device, openai_providers, redis_util
 
 NO_ACCOUNT = (
     "No shared Codex account is logged in. A bot admin can add one with "
     "/Codex_Login in the chat bot's private chat."
 )
-_ACCOUNT_ID = re.compile(r"[a-zA-Z0-9_-]{1,128}")
+LAPSED = (
+    "The shared Codex login of {label} has lapsed. "
+    "A bot admin can renew it with /Codex_Login."
+)
 
 #: Which accounts are over their usage limit, shared by every process.
 SPENT = openai_providers.QuotaMemory(get_redis=redis_util.get_redis)
@@ -31,55 +36,54 @@ def _directory(user_id):
     return _root() if user_id is None else chatgpt_plan._path(user_id).with_suffix("")
 
 
-def _account_path(account_id: str, user_id=None) -> Path:
-    if account_id == "order" or not _ACCOUNT_ID.fullmatch(account_id or ""):
-        raise ValueError("Not a Codex account id.")
-    return _directory(user_id) / f"{account_id}.json"
+def _quota_key(account_id, user_id):
+    return account_id if user_id is None else f"personal:{user_id}:{account_id}"
 
 
-def _order_path(user_id=None) -> Path:
-    return _directory(user_id) / "order.json"
+class _Spent:
+    """`SPENT` as codexsub's `SpentMemory` for one pool, looked up on each call."""
+
+    def __init__(self, user_id):
+        self.user_id = user_id
+
+    async def mark(self, account_id: str, until: Optional[datetime]) -> None:
+        await SPENT.mark_codex_spent(
+            until, account=_quota_key(account_id, self.user_id)
+        )
+
+    async def until(self, account_id: str) -> Optional[datetime]:
+        return await SPENT.codex_spent_until(
+            account=_quota_key(account_id, self.user_id)
+        )
 
 
-@dataclass(frozen=True)
-class Account:
-    """A pool account, without its credentials."""
-
-    account_id: str
-    #: The user who logged it in.
-    owner_id: int
-    email: Optional[str] = None
-    plan_type: Optional[str] = None
-    added_at: float = 0.0
-
-    @property
-    def label(self) -> str:
-        name = self.email or f"account {self.account_id[:8]}"
-        return f"{name} ({self.plan_type})" if self.plan_type else name
-
-
-def _order(user_id=None) -> List[str]:
-    order = chatgpt_plan._read(_order_path(user_id)) or []
-    return [item for item in order if isinstance(item, str)]
-
-
-def _account(account_id: str, record: dict) -> Account:
-    return Account(
-        account_id,
-        record.get("owner_id", 0),
-        record.get("email"),
-        record.get("plan_type"),
-        record.get("added_at", 0.0),
+def _pool(user_id=None, *, verify=None) -> Pool:
+    #: Built per call, so the root, claims check and refresh follow patches.
+    personal = user_id is not None
+    return Pool(
+        _directory(user_id),
+        spent=_Spent(user_id),
+        verify=verify or (lambda payload: codex_device.verified_claims(payload)),
+        refresh=lambda record: codex_device.refresh(record),
+        no_account=codex_device.CONNECT_NEEDED if personal else NO_ACCOUNT,
+        lapsed=codex_device.CONNECT_NEEDED if personal else LAPSED,
     )
 
 
-def _append(account_id, user_id):
-    order = _order(user_id)
-    if account_id not in order:
-        chatgpt_plan._write(_order_path(user_id), order + [account_id])
+def _account_path(account_id: str, user_id=None) -> Path:
+    return _pool(user_id).account_path(account_id)
+
+
+def _order_path(user_id=None) -> Path:
+    return _pool(user_id).order_path
+
+
+def _order(user_id=None) -> List[str]:
+    return _pool(user_id)._order()
 
 
 def _migrate(user_id):
+    """Moves the user's old single device login into their personal pool."""
     legacy = chatgpt_plan._path(user_id)
     if not legacy.is_file():
         return
@@ -93,7 +97,9 @@ def _migrate(user_id):
             with chatgpt_plan._locked(path):
                 if not path.exists():
                     chatgpt_plan._write(path, {**record, "owner_id": user_id})
-            _append(account_id, user_id)
+            order = _order(user_id)
+            if account_id not in order:
+                chatgpt_plan._write(_order_path(user_id), order + [account_id])
             legacy.unlink()
 
 
@@ -101,15 +107,7 @@ def accounts(user_id=None) -> List[Account]:
     """The pool's accounts, in the order they are tried."""
     if user_id is not None:
         _migrate(user_id)
-    found = []
-    for account_id in _order(user_id):
-        try:
-            record = chatgpt_plan._read(_account_path(account_id, user_id))
-        except (ValueError, chatgpt_plan.PlanError):
-            continue
-        if record:
-            found.append(_account(account_id, record))
-    return found
+    return _pool(user_id).accounts()
 
 
 def add(*, owner_id: int, payload: dict, user_id=None, previous_login=None) -> Account:
@@ -118,8 +116,9 @@ def add(*, owner_id: int, payload: dict, user_id=None, previous_login=None) -> A
     A renewed account keeps its place in the order.
     """
     claims = codex_device.verified_claims(payload)
+    pool = _pool(user_id, verify=lambda _payload: claims)
     if user_id is None:
-        return _store(owner_id, payload, claims, None)
+        return pool.add(payload, owner_id=owner_id)
     if user_id != owner_id:
         raise ValueError("Personal pool owner mismatch.")
     _migrate(user_id)
@@ -130,33 +129,10 @@ def add(*, owner_id: int, payload: dict, user_id=None, previous_login=None) -> A
             raise chatgpt_plan.PlanError("Another operation changed this connection. Start again.")
         if preview and preview.get("subject") != claims.subject:
             raise chatgpt_plan.PlanError("Disconnect the previous ChatGPT account first.")
-        account = _store(owner_id, payload, claims, user_id)
+        account = pool.add(payload, owner_id=owner_id)
         if preview:
             legacy.unlink()
         return account
-
-
-def _store(owner_id, payload, claims, user_id):
-    path = _account_path(claims.account_id, user_id)
-    with chatgpt_plan._locked(_order_path(user_id)):
-        with chatgpt_plan._locked(path):
-            previous = chatgpt_plan._read(path) or {}
-            record = codex_device._record(
-                payload,
-                {
-                    "mode": "codex-device",
-                    "subject": claims.subject,
-                    "account_id": claims.account_id,
-                    "client_id": codex_device.CLIENT_ID,
-                    "owner_id": owner_id,
-                    "email": claims.email,
-                    "plan_type": claims.plan_type,
-                    "added_at": previous.get("added_at") or time.time(),
-                },
-            )
-            chatgpt_plan._write(path, record)
-        _append(claims.account_id, user_id)
-    return _account(claims.account_id, record)
 
 
 def remove(account_id: str, user_id=None) -> bool:
@@ -165,6 +141,7 @@ def remove(account_id: str, user_id=None) -> bool:
 
 
 def _take(account_id, user_id):
+    """Removes ACCOUNT_ID and returns its record; None when it was not in the order."""
     path = _account_path(account_id, user_id)
     with chatgpt_plan._locked(_order_path(user_id)):
         order = _order(user_id)
@@ -181,12 +158,7 @@ def _take(account_id, user_id):
 
 def move_to_top(account_id: str, user_id=None) -> None:
     """Tries ACCOUNT_ID first from now on."""
-    with chatgpt_plan._locked(_order_path(user_id)):
-        order = _order(user_id)
-        if account_id not in order:
-            raise ValueError("That account is not in the pool.")
-        order.remove(account_id)
-        chatgpt_plan._write(_order_path(user_id), [account_id] + order)
+    _pool(user_id).move_to_top(account_id)
 
 
 def credentials(account_id: str, user_id=None) -> Tuple[str, str]:
@@ -195,57 +167,29 @@ def credentials(account_id: str, user_id=None) -> Tuple[str, str]:
     Raises `chatgpt_plan.PlanError` when the account is gone or its login has
     lapsed.
     """
-    path = _account_path(account_id, user_id)
-    with chatgpt_plan._locked(path):
-        record = chatgpt_plan._read(path)
-        if not record:
-            raise chatgpt_plan.PlanError(NO_ACCOUNT if user_id is None else codex_device.CONNECT_NEEDED)
-        if float(record["expires_at"]) <= time.time() + 30:
-            try:
-                record = codex_device.refresh(record)
-            except chatgpt_plan.PlanError:
-                if user_id is not None:
-                    raise chatgpt_plan.PlanError(codex_device.CONNECT_NEEDED) from None
-                raise chatgpt_plan.PlanError(
-                    f"The shared Codex login of {_account(account_id, record).label} "
-                    "has lapsed. A bot admin can renew it with /Codex_Login."
-                ) from None
-            chatgpt_plan._write(path, record)
-        return record["access_token"], record["account_id"]
+    return _pool(user_id).credentials(account_id)
 
 
 # --- Usage limits ---
 
 
-def _quota_key(account_id, user_id):
-    return account_id if user_id is None else f"personal:{user_id}:{account_id}"
-
-
 async def mark_spent(account_id: str, until: Optional[datetime], user_id=None) -> None:
-    await SPENT.mark_codex_spent(until, account=_quota_key(account_id, user_id))
+    await _pool(user_id).mark_spent(account_id, until)
 
 
 async def spent_until(account_id: str, user_id=None) -> Optional[datetime]:
-    return await SPENT.codex_spent_until(account=_quota_key(account_id, user_id))
+    return await _pool(user_id).spent_until(account_id)
 
 
 async def active(user_id=None, *, exclude: Iterable[str] = ()) -> Optional[Account]:
     """The account requests use now: the first one not known to be spent."""
-    excluded = set(exclude)
-    for account in accounts(user_id):
-        if account.account_id in excluded:
-            continue
-        if await spent_until(account.account_id, user_id) is None:
-            return account
-    return None
+    if user_id is not None:
+        _migrate(user_id)
+    return await _pool(user_id).active(exclude=exclude)
 
 
 async def earliest_reset(user_id=None) -> Optional[datetime]:
     """When the first spent account frees up; None when one is free now."""
-    resets = []
-    for account in accounts(user_id):
-        until = await spent_until(account.account_id, user_id)
-        if until is None:
-            return None
-        resets.append(until)
-    return min(resets, default=None)
+    if user_id is not None:
+        _migrate(user_id)
+    return await _pool(user_id).earliest_reset()

@@ -52,6 +52,12 @@ The text explains rotation once, at the end, and for admins says that
 Panels sent before the personal section existed (`cpool:` buttons) still work
 for admins.
 
+The pool, the store, the device login's token handling, usage-limit parsing,
+the meters and the alias resolver live in
+[codexsub](https://github.com/NightMachinery/codexsub), a package shared with
+other apps and pinned in `requirements.txt`; these modules keep BetterBorg's
+functions and wording on top of it.
+
 ## Adding an account
 
 Tap **➕ Add account**. The bot answers with a sign-in button, the sign-in URL
