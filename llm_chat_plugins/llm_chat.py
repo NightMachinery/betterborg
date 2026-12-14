@@ -15071,13 +15071,16 @@ async def _generate_response(req: GenerationRequest) -> GenerationResult:
             tools = api_kwargs.get("tools")
             if is_chatgpt_plan_p:
                 try:
-                    token, account = await asyncio.to_thread(chatgpt_plan.credentials, user_id)
-                    credentials["plan_token"] = token
-                    if account is not None:
-                        credentials["plan_account_id"] = account
+                    if await asyncio.to_thread(chatgpt_plan.device_linked, user_id):
+                        #: The user's own pool; requests rotate across its accounts.
+                        credentials["codex_owner"] = user_id
                         tools = _codex_tools_for_request(
                             enabled_tools, image_generation=req.image_generation,
                         )
+                    else:
+                        credentials["plan_token"] = (
+                            await asyncio.to_thread(chatgpt_plan.credentials, user_id)
+                        )[0]
                 except chatgpt_plan.PlanError as exc:
                     raise codex_util.CodexStreamError(
                         str(exc), codex_util.CodexResponse(text="")

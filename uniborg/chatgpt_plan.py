@@ -97,14 +97,18 @@ def _path(user_id):
 
 
 def linked(user_id):
-    return type(user_id) is int and user_id > 0 and _path(user_id).is_file()
+    if type(user_id) is not int or user_id <= 0:
+        return False
+    return device_linked(user_id) or _path(user_id).is_file()
 
 
 def device_linked(user_id):
-    if not linked(user_id):
+    from uniborg import codex_pool
+
+    if type(user_id) is not int or user_id <= 0:
         return False
     try:
-        return (_read(_path(user_id)) or {}).get("mode") == "codex-device"
+        return bool(codex_pool.accounts(user_id))
     except PlanError:
         return False
 
@@ -199,28 +203,23 @@ def access_token(user_id):
 
 
 def credentials(user_id):
-    """Return the personal bearer and optional Codex account header."""
+    """The preview login only. Device requests select a pool account instead."""
     path = _path(user_id)
     if not path.is_file():
         raise PlanError(CONNECT_NEEDED)
     with _locked(path):
         record = _read(path)
-        if not record:
+        if not record or record.get("mode") == "codex-device":
             raise PlanError(CONNECT_NEEDED)
         if float(record["expires_at"]) <= time.time() + 30:
-            if record.get("mode") == "codex-device":
-                from uniborg import codex_device
-
-                record = codex_device.refresh(record)
-            else:
-                payload = _token_request({
-                    "grant_type": "refresh_token",
-                    "client_id": record["client_id"],
-                    "refresh_token": record["refresh_token"],
-                })
-                record = _token_record(payload, record)
+            payload = _token_request({
+                "grant_type": "refresh_token",
+                "client_id": record["client_id"],
+                "refresh_token": record["refresh_token"],
+            })
+            record = _token_record(payload, record)
             _write(path, record)
-        return record["access_token"], record.get("account_id")
+        return record["access_token"], None
 
 
 def _discovery():
@@ -346,6 +345,10 @@ def finish_login(login, redirect, query):
         raise PlanError("ChatGPT returned a different OAuth client ID.")
     path = _path(login.user_id)
     with _locked(path):
+        from uniborg import codex_pool
+
+        if codex_pool._order(login.user_id):
+            raise PlanError("Disconnect your Codex accounts before linking a preview.")
         current = _connection_identity(_read(path))
         if current != login.previous:
             raise PlanError("Another operation changed this connection. Start again.")
@@ -369,14 +372,26 @@ def connect(user_id, port):
 
 
 def disconnect(user_id):
+    from uniborg import codex_pool
+
+    records = []
     path = _path(user_id)
     with _locked(path):
         record = _read(path)
         if record:
             # Stop local use even if the remote token has already expired.
             path.unlink()
-    if not record:
-        return True
+            records.append(record)
+        for account_id in codex_pool._order(user_id):
+            records.append(codex_pool._take(account_id, user_id))
+    revoked = True
+    for record in records:
+        if record and not _revoke(record):
+            revoked = False
+    return revoked
+
+
+def _revoke(record):
     try:
         response = httpx.post(
             _auth_endpoint(_discovery(), "revocation_endpoint"), timeout=15,

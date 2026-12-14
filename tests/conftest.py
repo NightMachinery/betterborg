@@ -49,7 +49,7 @@ def _private_quota_memory():
 
 
 @pytest.fixture(autouse=True)
-def _private_codex_pool(tmp_path):
+def _private_codex_pool(tmp_path, monkeypatch):
     """Gives every test its own shared Codex pool with one test account.
 
     Requests on shared Codex then need no login, the real pool under ~/.borg
@@ -61,6 +61,9 @@ def _private_codex_pool(tmp_path):
 
     from uniborg import codex_pool, openai_providers
 
+    from uniborg import chatgpt_plan
+
+    monkeypatch.setattr(chatgpt_plan, "_root", lambda: tmp_path / "chatgpt-plan")
     root = tmp_path / "codex-pool"
     root.mkdir(mode=0o700)
     account = root / "test-account.json"
