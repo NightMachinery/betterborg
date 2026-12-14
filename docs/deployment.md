@@ -5,6 +5,15 @@ Routine deployment authorization is defined in the repository's
 procedure referenced there, checking the complete pending diff to identify
 affected bots.
 
+**When the pending diff changes `requirements.txt`**, install it into the
+launcher's Python environment (on eva, `~/micromamba/envs/p314`) after the
+pull and before starting any bot: `<that env's python> -m pip install -r
+requirements.txt`. The bots import their dependencies at startup, so starting
+them first fails with `ModuleNotFoundError`. `codexsub` is such a dependency.
+Its pin is a git commit, and pip keeps an installed codexsub of the same version
+number even when the pinned commit changed, so after a pin bump also run
+`<python> -m pip install --force-reinstall --no-deps "<the codexsub line>"`.
+
 Tmux's displayed `pane_start_command` includes shell escaping. Replaying it
 as one raw shell command can preserve an extra quoting layer and fail with
 exit status 127. Build the restart command from the existing launcher's

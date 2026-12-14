@@ -2,22 +2,20 @@
 
 import argparse
 import base64
-from contextlib import contextmanager
 from dataclasses import dataclass, field
-import fcntl
 import hashlib
 from http.server import BaseHTTPRequestHandler, HTTPServer
-import json
-import os
 from pathlib import Path
 import secrets
 import sys
-import tempfile
 import time
 from urllib.parse import parse_qs, urlencode, urlsplit
 import uuid
 
 import httpx
+
+from codexsub import store as _store
+from codexsub.store import AuthError
 
 
 ISSUER = "https://auth.openai.com"
@@ -34,8 +32,10 @@ USAGE_URL = "https://chatgpt.com/settings/usage"
 CONTEXT_BYTES = 48 * 1024
 
 
-class PlanError(Exception):
-    """An error safe to relay without revealing a credential or OAuth payload."""
+#: An error safe to relay without revealing a credential or OAuth payload. It
+#: is codexsub's `AuthError` itself, so `except PlanError` catches the errors
+#: of the shared Codex code too.
+PlanError = AuthError
 
 
 @dataclass(repr=False)
@@ -113,39 +113,10 @@ def device_linked(user_id):
         return False
 
 
-@contextmanager
-def _locked(path):
-    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    if path.parent.stat().st_mode & 0o077:
-        raise PlanError("The ChatGPT plan credential directory must have mode 0700.")
-    fd = os.open(path.with_suffix(".lock"), os.O_CREAT | os.O_RDWR, 0o600)
-    with os.fdopen(fd, "r+") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        yield
-
-
-def _read(path):
-    try:
-        with path.open() as stream:
-            if os.fstat(stream.fileno()).st_mode & 0o077:
-                raise PlanError("The ChatGPT plan credential file must have mode 0600.")
-            return json.load(stream)
-    except FileNotFoundError:
-        return None
-    except (OSError, ValueError):
-        raise PlanError("The ChatGPT plan credential record could not be read.") from None
-
-
-def _write(path, record):
-    with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as stream:
-        temporary = Path(stream.name)
-        try:
-            json.dump(record, stream)
-            stream.flush()
-            os.fsync(stream.fileno())
-            temporary.replace(path)
-        finally:
-            temporary.unlink(missing_ok=True)
+#: The locked, atomic store of 0600 JSON files, shared with codexsub.
+_locked = _store.locked
+_read = _store.read
+_write = _store.write
 
 
 def _host_id():

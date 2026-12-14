@@ -1,5 +1,4 @@
 import asyncio
-import ast
 import dataclasses
 import base64
 import binascii
@@ -14,7 +13,6 @@ import socket
 import subprocess
 import ssl
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
 from typing import Awaitable, Callable, Optional
 
 from urllib.parse import urlparse
@@ -23,6 +21,7 @@ import httpx
 import openai
 from PIL import Image
 
+from codexsub import limits as _limits, usage as _usage
 from uniborg import prompts
 from uniborg import chatgpt_plan, codex_aliases, codex_device, codex_pool, openai_providers, stream_driver, util
 from uniborg.constants import OPENAI_CODEX_LUNA_RESERVE
@@ -30,24 +29,10 @@ from uniborg.constants import OPENAI_CODEX_LUNA_RESERVE
 CODEX_MODEL_PREFIX = "openai-codex/"
 logger = logging.getLogger(__name__)
 
-#: The `error.type` (bodies) or `error.code` (stream events) that marks a
-#: ChatGPT plan allowance as spent, as opposed to an ordinary rate limit.
-CODEX_USAGE_LIMIT_TYPE = "usage_limit_reached"
-#: No plan window legitimately runs longer than this; beyond it the reported
-#: deadline is nonsense and is discarded rather than trusted.
-CODEX_USAGE_LIMIT_MAX_WINDOW_SECONDS = 45 * 24 * 3600
-#: Bounds how much of an exception string is handed to `ast.literal_eval`.
-CODEX_ERROR_STRING_MAX_CHARS = 8192
-_CODEX_ERROR_STRING_RE = re.compile(r"^Error code: \d+ - ")
-#: Fields read off an SDK stream event when it is not a plain mapping.
-_USAGE_LIMIT_FIELDS = (
-    "type",
-    "code",
-    "message",
-    "plan_type",
-    "resets_at",
-    "resets_in_seconds",
-)
+#: Usage-limit parsing is codexsub's (`codexsub.limits`).
+CODEX_USAGE_LIMIT_TYPE = _limits.USAGE_LIMIT_TYPE
+CODEX_USAGE_LIMIT_MAX_WINDOW_SECONDS = _limits.MAX_WINDOW_SECONDS
+CODEX_ERROR_STRING_MAX_CHARS = _limits.ERROR_STRING_MAX_CHARS
 
 
 @dataclass(frozen=True)
@@ -86,14 +71,8 @@ class CodexImage:
         return self.preview_index is not None
 
 
-@dataclass(frozen=True)
-class CodexUsageLimit:
-    """A parsed `usage_limit_reached` rejection from the Codex backend."""
-
-    message: Optional[str] = None
-    plan_type: Optional[str] = None
-    #: Timezone-aware UTC. None when the payload carried no usable deadline.
-    resets_at: Optional[datetime] = None
+#: A parsed `usage_limit_reached` rejection: message, plan_type, resets_at.
+CodexUsageLimit = _limits.UsageLimit
 
 
 class CodexStreamError(RuntimeError):
@@ -208,228 +187,23 @@ def _decode_image(encoded: str) -> tuple[bytes, str]:
         raise ValueError("Codex returned malformed image data.") from exc
 
 
-def _positive_number(value) -> Optional[float]:
-    """A finite, strictly positive number, rejecting `bool` and non-numerics."""
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return None
-    number = float(value)
-    if number != number or number in (float("inf"), float("-inf")) or number <= 0:
-        return None
-    return number
-
-
-def _epoch_seconds(value) -> Optional[float]:
-    seconds = _positive_number(value)
-    if seconds is None:
-        return None
-    #: Some backends report milliseconds; no second-scale timestamp reaches 1e11.
-    return seconds / 1000 if seconds > 1e11 else seconds
-
-
-def _plausible_deadline(value: datetime, *, now: datetime) -> bool:
-    return now < value <= now + timedelta(seconds=CODEX_USAGE_LIMIT_MAX_WINDOW_SECONDS)
-
-
-def _usage_limit_deadline(fields: dict, *, now: datetime) -> Optional[datetime]:
-    """`resets_at` wins over `resets_in_seconds`; each is range-checked alone.
-
-    Validating them independently means a bogus absolute timestamp degrades to
-    the relative one instead of losing the deadline altogether.
-    """
-    absolute = _epoch_seconds(fields.get("resets_at"))
-    if absolute is not None:
-        try:
-            candidate = datetime.fromtimestamp(absolute, tz=timezone.utc)
-        except (OverflowError, OSError, ValueError):
-            candidate = None
-        if candidate is not None and _plausible_deadline(candidate, now=now):
-            return candidate
-
-    relative = _positive_number(fields.get("resets_in_seconds"))
-    if relative is not None:
-        try:
-            candidate = now + timedelta(seconds=relative)
-        except OverflowError:
-            return None
-        if _plausible_deadline(candidate, now=now):
-            return candidate
-    return None
-
-
-def _literal_body(text: str) -> Optional[dict]:
-    """The mapping inside openai's `Error code: N - {...}` message, else None.
-
-    That message interpolates the decoded body with `repr`, so it is a Python
-    literal with `'` quotes and `None` rather than JSON.
-    """
-    if len(text) > CODEX_ERROR_STRING_MAX_CHARS:
-        return None
-    stripped = _CODEX_ERROR_STRING_RE.sub("", text.strip(), count=1)
-    try:
-        value = ast.literal_eval(stripped)
-    except (ValueError, SyntaxError, TypeError, MemoryError, RecursionError):
-        return None
-    return value if isinstance(value, dict) else None
-
-
-def _fields_from_object(payload) -> dict:
-    """Best-effort extraction from an SDK event object rather than a mapping."""
-    fields = {}
-    for name in _USAGE_LIMIT_FIELDS:
-        value = _field(payload, name)
-        if value is not None:
-            fields[name] = value
-    return fields
-
-
-def _usage_limit_mapping(payload) -> Optional[dict]:
-    """The mapping that may carry usage-limit fields, from any accepted payload."""
-    body = getattr(payload, "body", None)
-    if body is None:
-        if isinstance(payload, (dict, str)):
-            body = payload
-        elif isinstance(payload, BaseException):
-            body = str(payload)
-        else:
-            body = _fields_from_object(payload)
-    if isinstance(body, str):
-        body = _literal_body(body)
-    if not isinstance(body, dict):
-        return None
-    #: `.body` arrives already unwrapped; the message string keeps the wrapper,
-    #: and this backend also uses `detail` (sometimes holding a bare string).
-    for key in ("error", "detail"):
-        nested = body.get(key)
-        if isinstance(nested, dict):
-            return nested
-    return body
-
-
-def _is_usage_limit(fields: dict) -> bool:
-    #: Response bodies carry `type`; stream `error` events carry `code`.
-    return CODEX_USAGE_LIMIT_TYPE in (fields.get("type"), fields.get("code"))
-
-
-def parse_usage_limit(
-    payload, *, now: Optional[datetime] = None
-) -> Optional[CodexUsageLimit]:
-    """Read a ChatGPT usage-limit rejection out of `payload`, or return None.
-
-    `payload` may be an `openai.APIStatusError` (its decoded `.body` is used), a
-    mapping such as a response body or a `response.*` stream `error` event, or
-    the `Error code: 429 - {...}` string openai builds. An ordinary rate limit
-    is not a usage limit and yields None. Never raises.
-    """
-    try:
-        fields = _usage_limit_mapping(payload)
-    except Exception:
-        return None
-    if not isinstance(fields, dict) or not _is_usage_limit(fields):
-        return None
-
-    now = now or datetime.now(timezone.utc)
-    message = fields.get("message")
-    plan_type = fields.get("plan_type")
-    return CodexUsageLimit(
-        message=message if isinstance(message, str) else None,
-        plan_type=plan_type if isinstance(plan_type, str) else None,
-        resets_at=_usage_limit_deadline(fields, now=now),
-    )
-
-
-def _stream_error_message(stream_event) -> str:
-    """Keep the backend's own code and message instead of discarding them."""
-    detail = " ".join(
-        str(part)
-        for part in (_field(stream_event, "code"), _field(stream_event, "message"))
-        if part
-    )
-    base = "Codex backend reported a streaming error."
-    return f"{base} {detail}" if detail else base
+parse_usage_limit = _limits.parse_usage_limit
+_literal_body = _limits._literal_body
+_stream_error_message = _limits.stream_error_message
 
 
 #: Reports the account's rate-limit meters. Not part of the Codex API surface
 #: proper, which is why it sits on a different path from CODEX_BASE_URL.
-CODEX_USAGE_URL = "https://chatgpt.com/backend-api/wham/usage"
+CODEX_USAGE_URL = _usage.USAGE_URL
 #: Opting in is what makes the Reserve meter appear in the reply at all.
-CODEX_RESERVE_HEADER = "x-openai-codex-luna-reserve"
+CODEX_RESERVE_HEADER = _usage.RESERVE_HEADER
 #: The `limit_name` the Luna Reserve meter is reported under.
-CODEX_RESERVE_LIMIT_NAME = "gpt-reserve"
+CODEX_RESERVE_LIMIT_NAME = _usage.RESERVE_LIMIT_NAME
 
-
-@dataclass(frozen=True)
-class CodexMeter:
-    """One rate-limit window as the Codex usage endpoint reports it."""
-
-    name: str
-    allowed: bool
-    used_percent: Optional[float] = None
-    resets_at: Optional[datetime] = None
-    window_seconds: Optional[int] = None
-
-
-@dataclass(frozen=True)
-class CodexUsage:
-    """The account's regular allowance plus any separately metered pools."""
-
-    plan_type: Optional[str] = None
-    primary: Optional[CodexMeter] = None
-    additional: tuple = ()
-
-    def reserve(self) -> Optional[CodexMeter]:
-        """The Luna Reserve meter, or None when this account has no Reserve."""
-        for meter in self.additional:
-            if meter.name.lower() == CODEX_RESERVE_LIMIT_NAME:
-                return meter
-        return None
-
-
-def _epoch_to_datetime(value) -> Optional[datetime]:
-    seconds = _epoch_seconds(value)
-    if seconds is None:
-        return None
-    try:
-        return datetime.fromtimestamp(seconds, tz=timezone.utc)
-    except (OverflowError, OSError, ValueError):
-        return None
-
-
-def _meter_from_rate_limit(name: str, rate_limit) -> Optional[CodexMeter]:
-    if not isinstance(rate_limit, dict):
-        return None
-    window = rate_limit.get("primary_window")
-    window = window if isinstance(window, dict) else {}
-    used = window.get("used_percent")
-    return CodexMeter(
-        name=name,
-        allowed=bool(rate_limit.get("allowed")),
-        used_percent=float(used) if isinstance(used, (int, float)) else None,
-        resets_at=_epoch_to_datetime(window.get("reset_at")),
-        window_seconds=(
-            window.get("limit_window_seconds")
-            if isinstance(window.get("limit_window_seconds"), int)
-            else None
-        ),
-    )
-
-
-def _usage_from_payload(payload) -> Optional[CodexUsage]:
-    if not isinstance(payload, dict):
-        return None
-    plan_type = payload.get("plan_type")
-    additional = []
-    for entry in payload.get("additional_rate_limits") or []:
-        if not isinstance(entry, dict):
-            continue
-        name = entry.get("limit_name")
-        meter = _meter_from_rate_limit(name, entry.get("rate_limit"))
-        if isinstance(name, str) and meter is not None:
-            additional.append(meter)
-    return CodexUsage(
-        plan_type=plan_type if isinstance(plan_type, str) else None,
-        primary=_meter_from_rate_limit("primary", payload.get("rate_limit")),
-        additional=tuple(additional),
-    )
+#: The account's meters, read by codexsub (`codexsub.usage`).
+CodexMeter = _usage.Meter
+CodexUsage = _usage.Usage
+_usage_from_payload = _usage.usage_from_payload
 
 
 async def fetch_codex_usage(

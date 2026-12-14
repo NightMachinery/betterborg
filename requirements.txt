@@ -54,6 +54,8 @@ litellm>=1.82.0
 llm
 llm-gemini
 PyJWT[crypto]>=2.10,<3
+# The shared Codex code (docs/codex_pool.md); pinned, so a codexsub change needs a bump here.
+codexsub @ git+https://github.com/NightMachinery/codexsub@1a58eea97454f6614a27c4b54a2e3d7f4e316d24#subdirectory=python
 
 aiofiles
 json5

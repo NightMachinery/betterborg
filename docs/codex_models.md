@@ -243,7 +243,8 @@ GPT-6 Astra answers live requests (guest answers on the production bot,
 
 ### Aliases
 
-Since Codex has none, the bot keeps its own (`uniborg/codex_aliases.py`):
+Since Codex has none, the bot keeps its own (`uniborg/codex_aliases.py`, whose
+resolver is codexsub's `codexsub.catalog`):
 `openai-codex/gpt-sol-latest`, `gpt-astra-latest` and `gpt-luna-latest`.
 Each points at a slug of its family, `gpt-<version>-<family>`:
 
