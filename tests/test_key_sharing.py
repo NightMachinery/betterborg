@@ -196,6 +196,9 @@ class ClassifyTests(unittest.TestCase):
             ks.classify_key_failure(self.error("RateLimitError", status=429)),
             ks.KeyFailure.RATE_LIMIT,
         )
+        spent = self.error("APIError", text="You have no credits remaining.")
+        spent.code = "credit_balance_exhausted"
+        self.assertEqual(ks.classify_key_failure(spent), ks.KeyFailure.CREDIT)
 
     def test_wrapped_rate_limits_are_unwrapped(self):
         wrapped = RateLimitException(

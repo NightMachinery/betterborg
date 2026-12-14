@@ -115,8 +115,9 @@ If Betterborg adds coding sessions with workspace tools, use the
 `openai_providers.QuotaMemory` records two facts in Redis, so every process and
 restart agrees (a process without Redis remembers in memory):
 
-- An OpenAI key that answered `insufficient_quota` (no credit left, not an
-  ordinary rate limit), keyed by a hash of the key, for 72 hours. Everyone who
+- An OpenAI key that answered `insufficient_quota` or
+  `credit_balance_exhausted` (no credit left, not an ordinary rate limit; a
+  prepaid balance reports the second, mid-stream), keyed by a hash of the key, for 72 hours. Everyone who
   uses that key, directly or shared, skips it together.
 - That Codex is over its usage limit, until its reset: that is, every
   account of the shared pool is, and the reset is the earliest among them

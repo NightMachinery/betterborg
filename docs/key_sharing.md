@@ -19,8 +19,8 @@ is the list of keys their requests may use:
 - the admin share, for OpenAI (below).
 
 A request uses the first key. When that key is rejected (401/403), out of
-credit (402, or OpenAI's `insufficient_quota`) or rate limited (429), and
-nothing has been streamed yet, the same request is retried on the next key and
+credit (402, or OpenAI's `insufficient_quota` or `credit_balance_exhausted`)
+or rate limited (429), and nothing has been streamed yet, the same request is retried on the next key and
 the answer carries a note naming both keys. Other errors are reported as before.
 A failure on the last key is reported normally.
 

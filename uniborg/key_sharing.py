@@ -471,12 +471,15 @@ def _causes(exc: BaseException):
 
 def classify_key_failure(exc: BaseException) -> Optional[KeyFailure]:
     """The KeyFailure EXC shows, or None when another key would not help."""
+    from uniborg.openai_providers import is_insufficient_quota
+
+    if is_insufficient_quota(exc):
+        return KeyFailure.CREDIT
     found = None
     for item in _causes(exc):
-        text = str(item)
         status = getattr(item, "status_code", None)
         name = type(item).__name__
-        if "insufficient_quota" in text or status == 402:
+        if status == 402:
             return KeyFailure.CREDIT
         if status in (401, 403) or name in (
             "AuthenticationError",
