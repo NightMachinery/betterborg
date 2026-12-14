@@ -415,8 +415,17 @@ def test_wait_expiry_never_claims_the_busy_slot(tmp_path, monkeypatch):
     asyncio.run(run())
 
 
-def test_systemd_transport_sign_in_logout_and_profile_status(tmp_path, monkeypatch):
+def test_systemd_transport_sign_in_logout_and_profile_status(monkeypatch, request):
+    import shutil
+    import tempfile
+    from pathlib import Path
+
     from uniborg import antigravity_protocol as protocol, antigravity_worker as worker
+
+    # The worker and egress sockets live under this root, and AF_UNIX paths
+    # are limited to about 104 bytes. Pytest's tmp_path on macOS is longer.
+    tmp_path = Path(tempfile.mkdtemp(prefix="ag-", dir="/tmp"))
+    request.addfinalizer(lambda: shutil.rmtree(tmp_path, ignore_errors=True))
 
     state = tmp_path / "state"
     (state / "profiles").mkdir(parents=True)
