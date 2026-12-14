@@ -128,8 +128,26 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_an_empty_personal_pool_says_how_to_add_one(self):
         text, buttons = await self.panel()
-        self.assertIn("Tap Add account", text)
+        self.assertIn("None yet. Add one", text)
         self.assertEqual(len(buttons), 1)
+
+    async def test_an_admins_panel_explains_rotation_once_with_one_refresh(self):
+        self.admin = True
+        self.add("mine")
+        text, buttons = await self.panel()
+        labels = [tg_compat.button_text(b) for row in buttons for b in row]
+        self.assertEqual(text.count("▶ marks the account"), 1)
+        self.assertEqual(labels.count("↻ Refresh"), 1)
+        self.assertIn("➕ My account", labels)
+        self.assertIn("➕ Shared account", labels)
+
+    async def test_only_accounts_below_the_first_can_move_up(self):
+        self.add("aaa", "bbb")
+        _, buttons = await self.panel()
+        labels = [tg_compat.button_text(b) for row in buttons for b in row]
+        self.assertNotIn("⬆ aaa@example.com (plus)", labels)
+        self.assertIn("⬆ bbb@example.com (plus)", labels)
+        self.assertIn("✖ Remove aaa@example.com (plus)", labels)
 
     async def test_the_active_account_is_marked_and_a_spent_one_is_not(self):
         from datetime import datetime, timedelta, timezone

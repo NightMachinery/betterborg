@@ -32,15 +32,22 @@ opens one panel in the bot's private chat. It starts no login by itself.
   with the same lines and its own buttons. A non-admin never sees it and
   cannot press its buttons.
 
-Each section has these buttons:
+Each account has a row of buttons:
 
-- **⬆ <account>**: moves the account to the top of the order.
+- **⬆ <account>**: moves the account to the top of the order. The first
+  account has none, since it is already tried first.
 - **✖ Remove**: forgets the account in this bot, after a confirmation. It does
   not revoke the sign-in at OpenAI; end it in the ChatGPT security settings
   for good. `/ChatGPT_Logout` disconnects and revokes all of a user's accounts.
-- **➕ Add account** (**Add shared account** for admins' shared section): starts
-  the device login below.
+
+Below them, once for the whole panel:
+
+- **➕ Add account** starts the device login below. Admins get two buttons
+  instead: **➕ My account** and **➕ Shared account**.
 - **↻ Refresh**: reads the meters again.
+
+The text explains rotation once, at the end, and for admins says that
+`/openaiProvider` decides whether Codex or the OpenAI key answers first.
 
 Panels sent before the personal section existed (`cpool:` buttons) still work
 for admins.
