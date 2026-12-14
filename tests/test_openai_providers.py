@@ -211,6 +211,22 @@ class InsufficientQuotaTests(unittest.TestCase):
         except RuntimeError as wrapped:
             self.assertTrue(op.is_insufficient_quota(wrapped))
 
+    def test_detects_an_exhausted_credit_balance_mid_stream(self):
+        #: What the SDK raises for a stream `error` event: the bare message as
+        #: text, with the code and type only on the exception and its body.
+        error = openai.APIError.__new__(openai.APIError)
+        Exception.__init__(error, "You have no credits remaining.")
+        error.body = {
+            "code": "credit_balance_exhausted",
+            "type": "insufficient_quota",
+            "message": "You have no credits remaining.",
+        }
+        error.code = "credit_balance_exhausted"
+        error.type = "insufficient_quota"
+        self.assertTrue(op.is_insufficient_quota(error))
+        error.code = None
+        self.assertTrue(op.is_insufficient_quota(error))
+
     def test_a_plain_rate_limit_is_not_out_of_credit(self):
         self.assertFalse(
             op.is_insufficient_quota(self._sdk_error("rate_limit_exceeded"))

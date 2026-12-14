@@ -357,23 +357,33 @@ def _exception_chain(exc: BaseException):
         exc = exc.__cause__ or exc.__context__
 
 
-def _error_code(exc: BaseException) -> Optional[str]:
-    code = getattr(exc, "code", None)
-    if isinstance(code, str):
-        return code
+def _error_field(exc: BaseException, name: str) -> Optional[str]:
+    """The error's NAME (`code` or `type`), from the exception or its body."""
+    value = getattr(exc, name, None)
+    if isinstance(value, str):
+        return value
     body = getattr(exc, "body", None)
     if isinstance(body, dict):
         error = body.get("error", body)
-        if isinstance(error, dict) and isinstance(error.get("code"), str):
-            return error["code"]
+        if isinstance(error, dict) and isinstance(error.get(name), str):
+            return error[name]
     return None
+
+
+#: How OpenAI says a key has no credit left. A key with a prepaid balance
+#: reports `credit_balance_exhausted` (type `insufficient_quota`), mid-stream,
+#: with only the human message as the exception text.
+NO_CREDIT_CODES = ("insufficient_quota", "credit_balance_exhausted")
 
 
 def is_insufficient_quota(exc: BaseException) -> bool:
     """Whether EXC says an OpenAI key has no credit left (not a rate limit)."""
     for item in _exception_chain(exc):
-        if _error_code(item) == "insufficient_quota":
+        if _error_field(item, "code") in NO_CREDIT_CODES:
             return True
-        if "insufficient_quota" in str(item):
+        if _error_field(item, "type") == "insufficient_quota":
+            return True
+        text = str(item)
+        if any(code in text for code in NO_CREDIT_CODES):
             return True
     return False
