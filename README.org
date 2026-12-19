@@ -92,10 +92,10 @@ in a private chat. The panel manages both API keys and switches only after a
 missing key is checked and saved. =/setGeminiKey= and =/setVertexKey= update
 keys without switching providers. Each provider remembers its own =/model=
 choice: Auto falls back within that provider, and an explicit model runs
-alone. =/settings= discards hallucinated visual descriptions for audio-only
-media by default; turn it off to keep them. Both providers also offer Gemini
-3.5 Transcribe (speech only, plain
-text; videos need =ffmpeg= on the host). Files it cannot hear, such as images,
+alone. =/settings= chooses whether the model also describes what videos
+show (off by default), and whether you see it ([[file:docs/stt_models.md][details]]). Both providers also
+offer Gemini 3.5 Transcribe (speech only, plain text; videos need =ffmpeg= on
+the host). Files it cannot hear, such as images,
 are read by the newest Flash Lite, under a warning. The OpenAI GPT provider
 transcribes with GPT Astra (6.3 and newer hear audio), on the backend
 =/openaiProvider= picks: your OpenAI key, Codex, or your ChatGPT plan.

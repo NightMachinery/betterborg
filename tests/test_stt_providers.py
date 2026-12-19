@@ -118,44 +118,73 @@ class ProviderWorkflowTests(unittest.IsolatedAsyncioTestCase):
             await stt.antigravity_provider_handler(event)
             self.assertEqual(stt.get_provider_choice(7), stt_providers.ANTIGRAVITY)
 
-    async def test_an_old_visuals_button_says_the_setting_is_gone(self):
+    async def test_settings_choose_how_visual_descriptions_are_handled(self):
+        self.assertEqual(stt.get_visuals_mode(7), stt.VISUALS_OFF)
+        hidden = self.event("visuals:hidden")
+        await stt.provider_callback_handler(hidden)
+        self.assertEqual(self.saved[7]["visuals"], stt.VISUALS_HIDDEN)
+        self.assertIn("**Hidden**", hidden.edit.await_args.args[0])
+
+        bogus = self.event("visuals:loud")
+        await stt.provider_callback_handler(bogus)
+        self.assertIn("Unknown choice", bogus.answer.await_args.args[0])
+        self.assertEqual(stt.get_visuals_mode(7), stt.VISUALS_HIDDEN)
+
         old = self.event("audio_visuals:off")
         await stt.provider_callback_handler(old)
-        self.assertIn("no longer exists", old.answer.await_args.args[0])
+        self.assertIn("/settings", old.answer.await_args.args[0])
         old.edit.assert_not_awaited()
-        self.assertEqual(self.saved, {})
 
-    async def test_a_stray_visual_field_is_never_shown(self):
+    async def test_visuals_are_shown_only_when_chosen_and_never_for_audio(self):
         audio = stt.llm.Attachment(content=b"OggS", type="audio/ogg")
+        video = stt.llm.Attachment(content=b"video", type="video/mp4")
         raw = json.dumps({"transcription": "hello", "visual_description": "a scene"})
         job = stt.SttJob(
             models=["gemini/gemini-3.5-flash"],
             api_key="synthetic-key",
-            attachments=[audio],
+            attachments=[video],
             provider="vertex",
         )
-        with (
-            patch.object(
-                stt_providers, "transcribe_vertex", AsyncMock(return_value=raw)
-            ),
-            patch.object(stt.redis_util, "get_and_renew", AsyncMock(return_value=None)),
-        ):
-            result = await stt.run_stt_job(job, user_id=7, status_message=None)
+        vertex = AsyncMock(return_value=raw)
+
+        async def run():
+            with (
+                patch.object(stt_providers, "transcribe_vertex", vertex),
+                patch.object(
+                    stt.redis_util, "get_and_renew", AsyncMock(return_value=None)
+                ),
+            ):
+                return await stt.run_stt_job(job, user_id=7, status_message=None)
+
+        result = await run()
         self.assertEqual(result.text, "hello")
         self.assertEqual(result.raw, raw)
+        self.assertIs(vertex.await_args.kwargs["schema"], stt.TranscriptionResult)
+        self.assertNotIn("visual_description", vertex.await_args.kwargs["prompt"])
+
+        job.visuals = stt.VISUALS_HIDDEN
+        self.assertEqual((await run()).text, "hello")
+        self.assertIs(vertex.await_args.kwargs["schema"], stt.TranscriptionWithVisuals)
+        self.assertIn("visual_description", vertex.await_args.kwargs["prompt"])
+
+        job.visuals = stt.VISUALS_SHOWN
+        self.assertEqual((await run()).text, "hello\n\n**Visuals:**\na scene")
+        job.attachments = [audio]
+        self.assertEqual((await run()).text, "hello")
 
         speech = "gemini/gemini-3.5-transcribe"
         job.models = [speech]
+        job.attachments = [audio, video]
         answers = [
-            stt.SttAnswer(model_name=speech, raw="", silent=[audio], heard=False),
+            stt.SttAnswer(model_name=speech, raw="", silent=[video], heard=False),
             stt.SttAnswer(model_name="gemini/gemini-3.5-flash-lite", raw=raw),
         ]
         with patch.object(
             stt, "_transcribe_with_retry", AsyncMock(side_effect=answers)
-        ):
-            result = await stt.run_stt_job(job, user_id=7, status_message=None)
-        self.assertTrue(result.text.endswith("\n\nhello"))
-        self.assertNotIn("Visuals", result.text)
+        ) as retry:
+            result = await run()
+        self.assertTrue(result.text.endswith("\n\nhello\n\n**Visuals:**\na scene"))
+        self.assertEqual(retry.await_args.kwargs["visuals"], stt.VISUALS_SHOWN)
 
     async def test_legacy_model_is_preserved_and_models_are_remembered_per_provider(
         self,
