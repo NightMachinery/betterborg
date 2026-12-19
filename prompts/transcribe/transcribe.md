@@ -33,7 +33,7 @@ Follow these synthesis rules:
 
             - When in doubt, use more whitespace, new lines (line breaks), and new paragraphs. This improves readability and reduces clutter.
 
-            - **Prohibited Content:** You MUST NOT include timestamps, explanatory notes (e.g., "[music playing]"), or any commentary in the transcription text.
+            - **Prohibited Content:** You MUST NOT include timestamps, explanatory notes (e.g., "[music playing]"), descriptions of what a video or image shows, or any commentary in the transcription text. Text visible in a video or image is content: transcribe it.
 
 2.  **`output_type` field**:
     - Set to "transcript" if any audio or video files are present.

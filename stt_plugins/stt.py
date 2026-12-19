@@ -64,12 +64,21 @@ BOT_COMMANDS = [
         "description": "Choose AI Studio, Vertex AI, OpenAI GPT or Google Antigravity",
     },
     {"command": "openaiprovider", "description": "Choose where GPT transcription runs"},
-    {"command": "antigravity", "description": "Use Google Antigravity for transcription (admins)"},
-    {"command": "antigravity_login", "description": "Connect Google Antigravity in DM (admins)"},
+    {
+        "command": "antigravity",
+        "description": "Use Google Antigravity for transcription (admins)",
+    },
+    {
+        "command": "antigravity_login",
+        "description": "Connect Google Antigravity in DM (admins)",
+    },
     {"command": "model", "description": "Choose the transcription model"},
+    {"command": "settings", "description": "Configure transcription output"},
     {"command": "stop", "description": "Stop a transcription, or all yours privately"},
 ]
-KNOWN_STRICT_COMMANDS = {"/rotatekeys"}  # Undocumented admin-only command; do not add to help.
+KNOWN_STRICT_COMMANDS = {
+    "/rotatekeys"
+}  # Undocumented admin-only command; do not add to help.
 
 # Antigravity remains restricted to explicitly allowlisted Telegram user IDs.
 ANTIGRAVITY_STT_GROUPS = True
@@ -209,6 +218,44 @@ class TranscriptionResult(BaseModel):
     )
 
 
+class TranscriptionWithVisuals(TranscriptionResult):
+    """The result with a field for what videos show, kept out of the transcript."""
+
+    visual_description: Optional[str] = Field(
+        None,
+        description="For video(s) ONLY, a short combined narrative of the key visual scenes: at most three sentences per video. MUST be null otherwise.",
+    )
+
+
+#: The `/settings` choice for the visual description field.
+VISUALS_OFF = "off"
+VISUALS_HIDDEN = "hidden"
+VISUALS_SHOWN = "shown"
+VISUALS_MODES = (VISUALS_OFF, VISUALS_HIDDEN, VISUALS_SHOWN)
+VISUALS_DEFAULT = VISUALS_OFF
+
+
+@dataclass(frozen=True)
+class TranscribeAsk:
+    """The prompt and JSON schema a media model transcribes with."""
+
+    prompt: str
+    schema: type
+
+
+def transcribe_ask(visuals: str = VISUALS_DEFAULT) -> TranscribeAsk:
+    """What to ask a media model for, under the VISUALS mode."""
+    prompt = prompts.read("transcribe/transcribe")
+    if visuals == VISUALS_OFF:
+        return TranscribeAsk(prompt=prompt, schema=TranscriptionResult)
+    if visuals in (VISUALS_HIDDEN, VISUALS_SHOWN):
+        return TranscribeAsk(
+            prompt=f"{prompt}\n{prompts.read('transcribe/visuals')}",
+            schema=TranscriptionWithVisuals,
+        )
+    raise ValueError(f"Unknown visuals mode: {visuals!r}")
+
+
 # --- New System Prompt for a Single, Synthesized JSON Output ---
 
 
@@ -233,7 +280,11 @@ def get_effective_gemini_api_key(user_id: int) -> str | None:
 def get_provider_key(user_id: int, provider: str | None = None) -> str | None:
     provider = provider or get_provider_choice(user_id)
     if provider == stt_providers.ANTIGRAVITY:
-        return provider if util.is_admin_by_id(user_id) and antigravity.linked(user_id) else None
+        return (
+            provider
+            if util.is_admin_by_id(user_id) and antigravity.linked(user_id)
+            else None
+        )
     if provider == stt_providers.GEMINI:
         return get_effective_gemini_api_key(user_id)
     return llm_db.get_api_key(user_id=user_id, service=provider)
@@ -473,6 +524,7 @@ async def _transcribe_with_retry(
     api_key,
     progress: Optional[SttProgress] = None,
     provider: str = "gemini",
+    visuals: str = VISUALS_DEFAULT,
 ) -> SttAnswer:
     """Transcribes ATTACHMENTS with the first of MODELS that answers.
 
@@ -489,6 +541,7 @@ async def _transcribe_with_retry(
 
     Raises on the last failure.
     """
+    ask = transcribe_ask(visuals)
     models_to_try = list(models)
     available = [
         name
@@ -573,16 +626,16 @@ async def _transcribe_with_retry(
                         model=current_model_name,
                         attachments=attachments,
                         key=api_key,
-                        prompt=prompts.read("transcribe/transcribe"),
-                        schema=TranscriptionResult,
+                        prompt=ask.prompt,
+                        schema=ask.schema,
                     )
                     return SttAnswer(
                         model_name=current_model_name, raw=text, failed=failed
                     )
                 response = await current_model.prompt(
-                    prompt=prompts.read("transcribe/transcribe"),
+                    prompt=ask.prompt,
                     attachments=attachments,
-                    schema=TranscriptionResult,
+                    schema=ask.schema,
                     key=api_key,
                     temperature=0,
                 )
@@ -746,6 +799,19 @@ def set_openai_backend(user_id: int, backend: str) -> None:
     _save_preferences(user_id, data)
 
 
+def get_visuals_mode(user_id: int) -> str:
+    choice = (_prefs().get(user_id) or {}).get("visuals")
+    return choice if choice in VISUALS_MODES else VISUALS_DEFAULT
+
+
+def set_visuals_mode(user_id: int, mode: str) -> None:
+    if mode not in VISUALS_MODES:
+        raise ValueError(f"Unknown visuals mode: {mode!r}")
+    data = _prefs().get(user_id) or {}
+    data["visuals"] = mode
+    _save_preferences(user_id, data)
+
+
 @dataclass
 class SttJob:
     """A transcription that passed its checks: the key, models and files."""
@@ -758,6 +824,14 @@ class SttJob:
     #: For a GPT model: whether the sender may use Codex, and their backend.
     codex_access: bool = False
     openai_backend: str = openai_providers.DEFAULT
+    #: The `/settings` visuals mode.
+    visuals: str = VISUALS_DEFAULT
+
+    def shows_visuals(self, attachments=None) -> bool:
+        """Whether to show the visual description for ATTACHMENTS (default: all)."""
+        return self.visuals == VISUALS_SHOWN and not _audio_only(
+            self.attachments if attachments is None else attachments
+        )
 
 
 @dataclass
@@ -830,6 +904,7 @@ def prepare_stt_job(
         provider=provider,
         codex_access=codex_access,
         openai_backend=get_openai_backend(user_id),
+        visuals=get_visuals_mode(user_id),
     )
 
 
@@ -867,56 +942,105 @@ def _soundless_failure_reason(exception, provider: str) -> str:
     )
 
 
+def _audio_only(attachments) -> bool:
+    """Whether every attachment is positively audio: such answers never show visuals."""
+    try:
+        return bool(attachments) and all(
+            (attachment.resolve_type() or "").startswith("audio/")
+            for attachment in attachments
+        )
+    except Exception:
+        return False
+
+
 _TRANSCRIPTION_KEY = re.compile(r'"transcription"\s*:\s*(?=")')
+#: The longest tail a cut-off string can end in that is not yet valid JSON: `\\u12`.
+_UNFINISHED_ESCAPE_MAX = 6
 
 
-def _salvaged_transcription(json_text: str) -> Optional[str]:
-    """The complete `transcription` string of a JSON answer cut off later on.
+@dataclass
+class SalvagedTranscript:
+    text: str
+    #: Whether the transcript itself was cut off, not only what came after it.
+    cut_off: bool
+
+
+def _salvaged_transcription(json_text: str) -> Optional[SalvagedTranscript]:
+    """The `transcription` string of a JSON answer that does not parse.
 
     A model that runs away in another field hits its output limit and leaves
-    the JSON unfinished, though the transcript before it is whole.
+    the JSON unfinished, though the transcript before it is whole. When the
+    transcript itself was cut off, what it holds so far is returned.
     """
     match = _TRANSCRIPTION_KEY.search(json_text)
     if match is None:
         return None
+    decoder = json.JSONDecoder(strict=False)
     try:
-        value, _ = json.JSONDecoder().raw_decode(json_text, match.end())
+        value, _ = decoder.raw_decode(json_text, match.end())
+        cut_off = False
     except json.JSONDecodeError:
+        value = None
+        tail = json_text[match.end() :]
+        for trim in range(min(_UNFINISHED_ESCAPE_MAX, len(tail) - 1) + 1):
+            try:
+                value, _ = decoder.raw_decode(tail[: len(tail) - trim] + '"')
+                break
+            except json.JSONDecodeError:
+                continue
+        cut_off = True
+    if not isinstance(value, str) or not value.strip():
         return None
-    return value if isinstance(value, str) and value.strip() else None
+    return SalvagedTranscript(text=value, cut_off=cut_off)
 
 
-def format_transcription(json_response_text: str, *, italics_marker: str) -> str:
-    """The model's JSON answer as the message the user gets."""
-    final_output_message = ""
+def _parsed_answer(json_text: str) -> Optional[TranscriptionWithVisuals]:
+    """JSON_TEXT as a result, also when the object sits among other text."""
+    decoder = json.JSONDecoder(strict=False)
+    try:
+        return TranscriptionWithVisuals.model_validate(decoder.decode(json_text))
+    except Exception:
+        pass
+    start = json_text.find("{")
+    if start < 0:
+        return None
+    try:
+        data, _ = decoder.raw_decode(json_text, start)
+        return TranscriptionWithVisuals.model_validate(data)
+    except Exception:
+        return None
+
+
+def format_transcription(
+    json_response_text: str, *, italics_marker: str, show_visuals: bool = False
+) -> str:
+    """The model's JSON answer as the message the user gets.
+
+    SHOW_VISUALS adds the visual description under the transcript; otherwise
+    it is discarded.
+    """
     clean_json_text = (
         json_response_text.strip().removeprefix("```json").removesuffix("```").strip()
     )
-    try:
-        result = TranscriptionResult.model_validate(json.loads(clean_json_text))
-
-        output_parts = []
-        if result.transcription:
-            output_parts.append(f"{result.transcription}")
-
-        if not output_parts:
-            message = result.error_message or "[No speech or text detected]"
-            output_parts.append(f"{italics_marker}{message}{italics_marker}")
-
-        final_output_message = "\n\n".join(output_parts)
-
-    except Exception as parse_error:
-        print(f"Error parsing model's JSON response: {parse_error}")
+    result = _parsed_answer(clean_json_text)
+    if result is None:
+        print("STT: the model's JSON answer does not parse; salvaging it")
         salvaged = _salvaged_transcription(clean_json_text)
-        if salvaged is not None:
-            final_output_message = salvaged
-        else:
-            final_output_message = f"**Could not parse structured response, showing raw output:**\n\n```json\n{json_response_text}\n```"
+        if salvaged is None:
+            return f"**Could not parse structured response, showing raw output:**\n\n```json\n{json_response_text}\n```"
+        if salvaged.cut_off:
+            return f"{salvaged.text}\n\n{italics_marker}[The answer was cut off here.]{italics_marker}"
+        return salvaged.text
 
-    return (
-        final_output_message
-        or f"{italics_marker}No content was generated.{italics_marker}"
-    )
+    output_parts = []
+    if result.transcription:
+        output_parts.append(result.transcription)
+    if show_visuals and result.visual_description:
+        output_parts.append(f"**Visuals:**\n{result.visual_description}")
+    if not output_parts:
+        message = result.error_message or "[No speech or text detected]"
+        output_parts.append(f"{italics_marker}{message}{italics_marker}")
+    return "\n\n".join(output_parts)
 
 
 async def run_stt_job(
@@ -933,21 +1057,27 @@ async def run_stt_job(
     if job.provider == stt_providers.ANTIGRAVITY:
         if not util.is_admin_by_id(user_id):
             raise SttRequestError(antigravity.UNAVAILABLE)
+        ask = transcribe_ask(job.visuals)
         try:
-            async with SttProgress(status_message, italics_marker=italics_marker) as progress:
+            async with SttProgress(
+                status_message, italics_marker=italics_marker
+            ) as progress:
                 raw = await stt_providers.transcribe_antigravity(
                     user_id=user_id,
                     model=job.models[0],
                     attachments=job.attachments,
-                    prompt=prompts.read("transcribe/transcribe"),
-                    schema=TranscriptionResult,
+                    prompt=ask.prompt,
+                    schema=ask.schema,
                     progress=progress.show,
                 )
         except antigravity.AntigravityError as exc:
             raise SttRequestError(str(exc)) from None
         return Transcription(
-            text=format_transcription(raw, italics_marker=italics_marker),
-            raw=raw, model_name=job.models[0],
+            text=format_transcription(
+                raw, italics_marker=italics_marker, show_visuals=job.shows_visuals()
+            ),
+            raw=raw,
+            model_name=job.models[0],
         )
     # Route this request's Gemini traffic through GEMINI_SPECIAL_HTTP_PROXY if configured.
     # Honors the admin-only gate (may raise ProxyRestrictedException for blocked users).
@@ -961,7 +1091,12 @@ async def run_stt_job(
         async with SttProgress(
             status_message, italics_marker=italics_marker
         ) as progress:
-            retry = dict(api_key=job.api_key, progress=progress, provider=job.provider)
+            retry = dict(
+                api_key=job.api_key,
+                progress=progress,
+                provider=job.provider,
+                visuals=job.visuals,
+            )
             # Transcribe, cycling through fallback models on transient upstream errors.
             answer = await _transcribe_with_retry(
                 models=job.models, attachments=job.attachments, **retry
@@ -987,7 +1122,9 @@ async def run_stt_job(
     finally:
         llm_util.reset_llm_gemini_proxy(proxy_token)
     if not stt_models.is_speech_model(answer.model_name):
-        text = format_transcription(answer.raw, italics_marker=italics_marker)
+        text = format_transcription(
+            answer.raw, italics_marker=italics_marker, show_visuals=job.shows_visuals()
+        )
         return Transcription(text=text, raw=answer.raw, model_name=answer.model_name)
     parts = []
     if answer.heard:
@@ -1008,7 +1145,11 @@ async def run_stt_job(
         )
     if soundless is not None:
         parts.append(
-            format_transcription(soundless.raw, italics_marker=italics_marker)
+            format_transcription(
+                soundless.raw,
+                italics_marker=italics_marker,
+                show_visuals=job.shows_visuals(answer.silent),
+            )
         )
         raws.append(soundless.raw)
         model_names.append(soundless.model_name)
@@ -1027,6 +1168,7 @@ async def _run_gpt_job(
     #: The alias the chat bot keeps current; this process only reads it.
     await codex_aliases.load()
     label = stt_providers.gpt_label(model)
+    ask = transcribe_ask(job.visuals)
     try:
         async with SttProgress(
             status_message, italics_marker=italics_marker
@@ -1045,13 +1187,15 @@ async def _run_gpt_job(
                 route=route,
                 user_id=user_id,
                 attachments=job.attachments,
-                prompt=prompts.read("transcribe/transcribe"),
-                schema=TranscriptionResult,
+                prompt=ask.prompt,
+                schema=ask.schema,
                 quota=OPENAI_QUOTA,
             )
     except stt_providers.GptTranscriptionError as exc:
         raise SttRequestError(str(exc)) from None
-    text = format_transcription(raw, italics_marker=italics_marker)
+    text = format_transcription(
+        raw, italics_marker=italics_marker, show_visuals=job.shows_visuals()
+    )
     if route.note:
         text += f"\n\n{italics_marker}{route.note}{italics_marker}"
     return Transcription(text=text, raw=raw, model_name=label)
@@ -1255,7 +1399,8 @@ def _antigravity_connected(user_id):
 
 
 antigravity_login = antigravity_telegram.TelegramLogin(
-    cancel_input=_cancel_key_setup, on_connected=_antigravity_connected,
+    cancel_input=_cancel_key_setup,
+    on_connected=_antigravity_connected,
 )
 
 
@@ -1312,10 +1457,20 @@ async def _show_provider_panel(event, *, edit=False, welcome=False, keys=False):
             buttons.append([_provider_button(user_id, button_text, f"use:{value}")])
             continue
         if value == stt_providers.ANTIGRAVITY:
-            if not keys and antigravity.private_admin(event) and antigravity.available():
+            if (
+                not keys
+                and antigravity.private_admin(event)
+                and antigravity.available()
+            ):
                 marker = "✓ " if value == provider else ""
                 status = "Connected" if has_key else "Sign in"
-                buttons.append([_provider_button(user_id, f"{marker}{spec.label} · {status}", f"use:{value}")])
+                buttons.append(
+                    [
+                        _provider_button(
+                            user_id, f"{marker}{spec.label} · {status}", f"use:{value}"
+                        )
+                    ]
+                )
             continue
         status = "Key saved" if has_key else "Add key"
         prefix = "✓ " if value == provider and not keys else ""
@@ -1355,7 +1510,9 @@ async def _start_key_setup(event, provider: str, *, switch: bool) -> None:
     if not await _require_private_setup(event):
         return
     if provider == stt_providers.ANTIGRAVITY:
-        await llm_util.send_info_message(event, antigravity.CONNECT_NEEDED, reply_to=False)
+        await llm_util.send_info_message(
+            event, antigravity.CONNECT_NEEDED, reply_to=False
+        )
         return
     user_id = event.sender_id
     _cancel_key_setup(user_id)
@@ -1574,6 +1731,58 @@ async def antigravity_provider_handler(event):
     await llm_util.send_info_message(event, text, parse_mode=None, reply_to=False)
 
 
+VISUALS_LABELS = {
+    VISUALS_OFF: "Off",
+    VISUALS_HIDDEN: "Hidden",
+    VISUALS_SHOWN: "Shown",
+}
+
+
+async def _show_settings_panel(event, *, edit=False):
+    mode = get_visuals_mode(event.sender_id)
+    text = (
+        "**Transcription settings**\n\n"
+        f"Visual descriptions: **{VISUALS_LABELS[mode]}**\n\n"
+        "• **Off** (the default): the model is asked for the transcript only.\n"
+        "• **Hidden**: the model also describes what videos show, in a separate "
+        "field the bot discards. This gives it a place for visual notes, so they "
+        "stay out of the transcript.\n"
+        "• **Shown**: as Hidden, but the description is shown under the "
+        "transcript. Never for audio-only files, where it would be made up."
+    )
+    buttons = [
+        [
+            _provider_button(
+                event.sender_id,
+                f"{'✓ ' if value == mode else ''}{label}",
+                f"visuals:{value}",
+            )
+            for value, label in VISUALS_LABELS.items()
+        ]
+    ]
+    if edit:
+        try:
+            await event.edit(text, buttons=buttons, parse_mode="md", link_preview=False)
+        except errors.MessageNotModifiedError:
+            pass
+    else:
+        await llm_util.send_info_message(
+            event,
+            text,
+            buttons=buttons,
+            parse_mode="md",
+            link_preview=False,
+            reply_to=False,
+        )
+
+
+@borg.on(events.NewMessage(pattern=r"(?i)^/settings(?:@\w+)?\s*$"))
+async def settings_handler(event):
+    if await _require_private_setup(event):
+        _cancel_key_setup(event.sender_id)
+        await _show_settings_panel(event)
+
+
 @borg.on(events.CallbackQuery(pattern=PROVIDER_CALLBACK_PREFIX.encode()))
 @callback_util.hold_bare_answers
 async def provider_callback_handler(event):
@@ -1585,8 +1794,22 @@ async def provider_callback_handler(event):
     if not getattr(event, "is_private", False):
         await event.answer("Open /provider in our private chat.", alert=True)
         return
+    if action.startswith("visuals:"):
+        try:
+            set_visuals_mode(event.sender_id, action.removeprefix("visuals:"))
+        except ValueError:
+            await event.answer("Unknown choice. Open /settings again.", alert=True)
+            return
+        except SttRequestError as exc:
+            await event.answer(str(exc), alert=True)
+            return
+        await event.answer("Transcription setting saved.")
+        await _show_settings_panel(event, edit=True)
+        return
     if action.startswith("audio_visuals:"):
-        await event.answer("This setting no longer exists.", alert=True)
+        await event.answer(
+            "This setting was replaced. Open /settings for the new one.", alert=True
+        )
         return
     if action.startswith("cancel:"):
         setup = _key_setups.get(event.sender_id)
@@ -1612,7 +1835,11 @@ async def provider_callback_handler(event):
         )
         return
     if provider == stt_providers.ANTIGRAVITY:
-        if verb != "use" or not antigravity.private_admin(event) or not antigravity.available():
+        if (
+            verb != "use"
+            or not antigravity.private_admin(event)
+            or not antigravity.available()
+        ):
             await event.answer(antigravity.UNAVAILABLE, alert=True)
             return
         if not get_provider_key(event.sender_id, provider):
@@ -1684,13 +1911,16 @@ Here's how to use me:
 - `/antigravity`: Switches to Google Antigravity for admins.
 - `/antigravity_login`: Connects Google for Chat, Transcribe, and Imagine.
 - `/model`: Chooses the transcription model.
+- `/settings`: Whether the model describes what videos show (off by default), and whether you see it.
 - `/stop` or `.stop`: Reply to a transcription or its progress message to stop it, including in guest chats. Without a reply in my private chat, stops all your running transcriptions, including guest jobs. Only you can stop your jobs.
 """
     await event.reply(help_text, link_preview=False)
 
 
 @borg.on(
-    events.NewMessage(func=lambda e: e.text and e.text.strip().lower() in KNOWN_STRICT_COMMANDS)
+    events.NewMessage(
+        func=lambda e: e.text and e.text.strip().lower() in KNOWN_STRICT_COMMANDS
+    )
 )
 async def rotate_keys_handler(event):
     """Toggle Gemini API key rotation (admin-only, undocumented)."""

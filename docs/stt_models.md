@@ -12,13 +12,46 @@ users keep Google AI Studio and their saved model choice.
 
 ## The transcription answer
 
-Models other than the speech models answer with JSON (`TranscriptionResult`
-in `stt_plugins/stt.py`): the transcript, an output type and an optional
-error. There is no field describing a video's visuals: models hallucinated
-scenes for audio, and on 2026-12-14 one looped inside that field until it hit
-its output limit. If an answer is still cut off, the bot shows its
-`transcription` string when that string itself is complete, and the raw
-answer only otherwise.
+Models other than the speech models answer with JSON: the transcript, an
+output type and an optional error. The prompt is
+`prompts/transcribe/transcribe.md` and the schema `TranscriptionResult`, both
+in `stt_plugins/stt.py`.
+
+### Visual descriptions: `/settings`
+
+The schema can also hold a `visual_description` field
+(`TranscriptionWithVisuals`, prompt addition `prompts/transcribe/visuals.md`).
+Its purpose is to give the model a place for what a video shows, so that such
+notes stay out of the transcript. Each user picks one of three modes in
+`/settings` (private chat):
+
+- **Off**, the default: the field is not requested. The transcript prompt
+  alone forbids describing visuals. Newer models may not need the field; if
+  transcripts start narrating scenes, switch to Hidden.
+- **Hidden**: the field is requested and discarded.
+- **Shown**: the field is requested and shown under the transcript as
+  **Visuals:**, except when every file is audio, where it would be made up.
+
+The mode applies to every provider (Gemini, Vertex, GPT, Antigravity) and to
+guest transcriptions, which use the settings of the person who asked. The
+field is capped in the prompt at three sentences per video: on 2026-12-14 a
+model looped inside it until it hit its output limit. Saved settings from the
+older "Discard audio-only visuals" switch are ignored, and its old buttons
+point to `/settings`.
+
+### Recovering malformed answers
+
+`format_transcription` recovers what it can before it falls back to showing
+the raw answer:
+
+1. Control characters (raw newlines) inside strings are accepted.
+2. A JSON object surrounded by other text is found and parsed.
+3. An answer cut off after a complete `transcription` string shows that
+   transcript as usual.
+4. An answer cut off inside the transcript shows what it holds, with a
+   note that it was cut off. A half-written escape at the end is dropped.
+
+Only when no `transcription` string can be found is the raw answer shown.
 
 ## Provider and key setup
 

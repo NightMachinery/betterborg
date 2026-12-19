@@ -157,10 +157,24 @@ class LlmSttTests(unittest.TestCase):
             stt.format_transcription(cut, italics_marker="__"),
             'سلام "دوست"\nخوبی؟',
         )
-        unfinished = '{"transcription": "hello and then'
-        self.assertIn(
-            "Could not parse",
-            stt.format_transcription(unfinished, italics_marker="__"),
+
+    def test_a_transcript_cut_off_mid_way_shows_what_it_has(self):
+        note = "\n\n__[The answer was cut off here.]__"
+        for cut, text in (
+            ('{"transcription": "hello and then', "hello and then"),
+            ('{"transcription": "a \\\\ b\\', "a \\ b"),
+            ('{"transcription": "caf\\u00e9 \\u00e', "café "),
+        ):
+            with self.subTest(cut=cut):
+                self.assertEqual(
+                    stt.format_transcription(cut, italics_marker="__"), text + note
+                )
+
+    def test_json_among_other_text_or_with_raw_newlines_still_parses(self):
+        wrapped = 'Here you go:\n{"transcription": "line one\nline two"}\nThanks!'
+        self.assertEqual(
+            stt.format_transcription(wrapped, italics_marker="__"),
+            "line one\nline two",
         )
 
     def test_unparseable_output_is_shown_raw(self):
