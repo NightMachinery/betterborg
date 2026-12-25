@@ -161,6 +161,7 @@ subs = {
     "tofl": "study_languages_english_toefl",
     "french": "study_languages_french",
     "german": "study_languages_german",
+    "de": "study_languages_german",
     "japanese": "study_languages_japanese",
     "discrete": "study_math_discrete",
     "analysis": "study_math_analysis",
