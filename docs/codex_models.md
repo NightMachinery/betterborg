@@ -34,8 +34,9 @@ exist. Set `LLM_CHAT_CONFIG_PATH` to use another path. The default is:
 }
 ```
 
-The same file can hold the guest-mode policy; see
-[guest_mode.md](guest_mode.md).
+The same file can hold the guest-mode policy (see [guest_mode.md](guest_mode.md))
+and the account whose language lessons are noted (see "Lesson notes" in
+[llm_chat_prompting.md](llm_chat_prompting.md)).
 
 The two policy arrays accept numeric Telegram user IDs and the exact string
 `"MAGIC_ADMINS"`. The sentinel delegates to Betterborg's existing

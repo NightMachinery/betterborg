@@ -215,7 +215,7 @@ from uniborg.stream_driver import (
     StreamMode,
 )
 from uniborg import guest_util, username_util
-from uniborg import lesson_speech, media_lookup, media_store
+from uniborg import lesson_notes, lesson_speech, media_lookup, media_store
 from uniborg import tg_format
 from uniborg import tg_raw
 
@@ -637,6 +637,10 @@ LESSON_LANGUAGES = {".de": "German"}
 #: What the 🔊 buttons under a lesson speak. A second language needs its code in
 #: the button's data, since a press names no lesson.
 LESSON_SPEECH_LANGUAGE = "de-DE"
+#: The language and file of the lesson notes. A second language needs the
+#: shortcut that `_has_lesson` found.
+LESSON_NOTES_LANGUAGE = "German"
+LESSON_NOTES_LANGUAGE_CODE = "de"
 
 
 def _lesson_prompt(language: str) -> str:
@@ -6806,6 +6810,11 @@ def _detect_history_prefix(text: str) -> "PrefixProcessResult":
     return _detect_and_process_message_prefix(text, admin_p=True, codex_p=True)
 
 
+def _without_prefixes(text: str) -> str:
+    text = _detect_history_prefix(text).processed_text
+    return MAGIC_PATTERN_AS_USER.sub("", text).strip()
+
+
 async def _has_lesson(messages: List[Message]) -> bool:
     """A user message among MESSAGES, the whole context, starts a language lesson.
 
@@ -6816,8 +6825,7 @@ async def _has_lesson(messages: List[Message]) -> bool:
         text = getattr(message, "text", None)
         if not text or await _get_message_role(message) != "user":
             continue
-        text = _detect_history_prefix(text).processed_text
-        text = MAGIC_PATTERN_AS_USER.sub("", text).strip()
+        text = _without_prefixes(text)
         if any(pattern.search(text) for pattern in LESSON_PATTERNS):
             return True
     return False
@@ -8324,6 +8332,14 @@ async def status_handler(event):
     else:
         effective_voice_display = f"`{prefs.tts_global_voice}` (global default)"
 
+    lesson_notes_line = ""
+    if lesson_notes.wanted_p(user_id):
+        lesson_notes_line = (
+            "• **Lesson Notes:** `On`: words you ask about and mistakes you make "
+            f"in `.de` lessons are kept on the bot's server in "
+            f"`{lesson_notes.directory()}`\n"
+        )
+
     status_message = (
         f"**Your Personal Bot Settings**\n\n"
         f"• **Model:** {model_status}\n"
@@ -8337,7 +8353,8 @@ async def status_handler(event):
         f"• **Streaming:** private chats `{stream_driver.stream_mode(prefs, scope=STREAM_SCOPE_PRIVATE).value}`, "
         f"groups `{stream_driver.stream_mode(prefs, scope=STREAM_SCOPE_GROUPS).value}`\n"
         f"• **Personal System Prompt:** `{user_system_prompt_status}`\n"
-        f"• **Personal 'Last N' Limit:** {user_last_n_limit}\n\n"
+        f"• **Personal 'Last N' Limit:** {user_last_n_limit}\n"
+        f"{lesson_notes_line}\n"
         f"**This Chat's Settings**\n"
         f"• **Chat Model:** `{chat_model or 'Not set'}`\n"
         f"• **Chat System Prompt:** `{chat_system_prompt_status}`\n"
@@ -15802,6 +15819,50 @@ async def _deliver_lesson(event, response, text: str) -> bool:
     return True
 
 
+def _lesson_question(event) -> str:
+    """What the learner wrote in EVENT, without `.de`, for the lesson notes."""
+    text = _without_prefixes(event.text or "")
+    for pattern in LESSON_PATTERNS:
+        text = pattern.sub("", text, count=1)
+    if getattr(event, "voice", None) or getattr(event, "audio", None):
+        text += "\n(A voice message: the answer begins with what the teacher heard.)"
+    elif getattr(event, "file", None):
+        text += "\n(With a file or picture, which only the teacher saw.)"
+    return text.strip() or "(Nothing: the learner lets the teacher begin.)"
+
+
+_lesson_note_tasks = set()
+
+
+def _schedule_lesson_notes(event, *, answer: str, codex_p: bool) -> None:
+    """Note this lesson's words and mistakes in the background, for the one
+    account `lesson_notes.wanted_p` allows. The answer is already delivered."""
+    if not lesson_notes.wanted_p(event.sender_id):
+        return
+    if not answer.strip() or answer.startswith(BOT_META_INFO_PREFIX):
+        return
+    settings = _title_settings(event.sender_id, codex_p=codex_p)
+    #: The cheapest model of the account, whatever writes the titles.
+    settings["choice"] = title_util.AUTO_TITLE_MODEL
+
+    async def generate(prompt: str) -> lesson_notes.Notes:
+        return await title_util.generate_title(prompt, lesson_notes.Notes, **settings)
+
+    task = asyncio.create_task(
+        lesson_notes.note(
+            #: The learner's message, so that a second answer to it counts once.
+            note_id=f"{event.chat_id}-{event.id}",
+            language=LESSON_NOTES_LANGUAGE,
+            language_code=LESSON_NOTES_LANGUAGE_CODE,
+            message=_lesson_question(event),
+            answer=answer,
+            generate=generate,
+        )
+    )
+    _lesson_note_tasks.add(task)
+    task.add_done_callback(_lesson_note_tasks.discard)
+
+
 async def chat_handler(
     event,
     *,
@@ -16188,6 +16249,11 @@ async def _chat_handler(
                 await response_message.delete()
             except Exception as e:
                 print(f"Error deleting placeholder message: {e}")
+
+        if lesson_p:
+            _schedule_lesson_notes(
+                event, answer=response_text, codex_p=user_has_codex_access
+            )
 
         if not agy_p:
             await _schedule_topic_title(

@@ -16,7 +16,6 @@ from typing import Optional, Tuple, Union
 
 import json5
 
-
 logger = logging.getLogger(__name__)
 
 MAGIC_ADMINS = "MAGIC_ADMINS"
@@ -30,6 +29,8 @@ DEFAULT_CONFIG_TEXT = """// Betterborg llm_chat access policy.
   // Guest mentions (@bot in a chat it is not in). policy: "onboarded"
   // (callers with an API key), "admins" or "off".
   // guest: {policy: "onboarded", max_calls_per_hour: 30, invite: true},
+  // The one account whose language lessons are noted (lesson_notes.py).
+  // lesson_notes_user: 123456789,
 }
 """
 
@@ -74,6 +75,8 @@ class LLMChatConfig:
     valid: bool = True
     codex_users: Tuple[CodexUser, ...] = ()
     guest: GuestConfig = GuestConfig()
+    #: The one account whose lessons `lesson_notes` keeps; None for nobody.
+    lesson_notes_user: Optional[int] = None
 
 
 #: Guest mode is off too: a typo elsewhere must not undo `policy: "off"`.
@@ -185,11 +188,17 @@ def parse_config(text: str) -> LLMChatConfig:
                 exc,
             )
             guest = GUEST_OFF
+    lesson_notes_user = data.get("lesson_notes_user")
+    if lesson_notes_user is not None and type(lesson_notes_user) is not int:
+        #: On its own too: a mistake here must not take Codex away.
+        logger.error("lesson_notes_user must be one user ID, so no lesson is noted")
+        lesson_notes_user = None
     return LLMChatConfig(
         codex_allowed_users=_validate_policy(data[required[0]], required[0]),
         codex_imagegen_allowed_users=_validate_policy(data[required[1]], required[1]),
         codex_users=tuple(users),
         guest=guest,
+        lesson_notes_user=lesson_notes_user,
     )
 
 

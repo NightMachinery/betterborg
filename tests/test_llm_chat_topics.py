@@ -1626,7 +1626,13 @@ class TopicSettingsMenuTests(_TopicSettingsCase):
                 plugin.util, "is_group_admin", new=AsyncMock(return_value=False)
             )
         )
-        enter(patch.object(plugin.llm_chat_config, "load_config", return_value=None))
+        enter(
+            patch.object(
+                plugin.llm_chat_config,
+                "load_config",
+                return_value=plugin.llm_chat_config.DENY_ALL_CONFIG,
+            )
+        )
         enter(
             patch.object(
                 plugin.llm_chat_config,

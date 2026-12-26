@@ -54,7 +54,8 @@ in two ways:
   then turned rich.
 
 Another language is one more line in `LESSON_LANGUAGES` in `llm_chat.py`, plus its
-code for the voice (`LESSON_SPEECH_LANGUAGE`).
+codes for the voice (`LESSON_SPEECH_LANGUAGE`) and the notes
+(`LESSON_NOTES_LANGUAGE_CODE`).
 
 ### The 🔊 buttons
 
@@ -76,6 +77,35 @@ buttons also work after a restart.
   pace therefore goes into `speech_metadata.style`, not into the text.
 - The voice message is left out of the model's history. Answers in guest mode have no
   buttons.
+
+### Lesson notes
+
+For one account, the bot notes the words the learner asked about and the mistakes
+the lesson corrected, so that a vocabulary game can bring them up again. It is off
+for everybody unless the server's `~/.borg/llm_chat_config.json5` names that account:
+
+```json5
+lesson_notes_user: 123456789,
+```
+
+`lesson_notes.wanted_p` is the only check. `/status` tells that account that notes are
+kept and where.
+
+- **File:** `~/.borg/lesson-notes/de.jsonl`, one per language, readable only by the
+  bot's user. The bot only adds lines. The game fetches them itself; the bot never
+  connects to it and learns nothing from it.
+- **Line:** one JSON object per answer that has something to note, with `id` (chat and
+  message of the learner, so a second answer to one message counts once), up to 8
+  `words` and up to 5 `mistakes`. `lesson_notes.Notes` has the fields.
+- **Request:** after the answer is delivered, one background request to the cheapest
+  model of the account (what Auto means for titles) reads the learner's message and
+  the answer, with `prompts/magic/lesson-notes.md`. If it fails, nothing is noted, and
+  the bot's log says so without any text of the lesson.
+- **No mistakes:** differences in capitals or punctuation alone, and spelling that
+  differs only by umlauts or swapped letters, are dropped in code. The prompt covers
+  the other slips.
+- Voice messages count through the answer, which begins with what the bot heard.
+  Lessons in guest mode are not noted.
 
 ## Rich messages in history
 
