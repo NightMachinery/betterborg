@@ -6,9 +6,9 @@ is one of the backends a user's `/openaiProvider` can choose (see
 below load as the neutral ids. Codex itself remains access-controlled, and
 these are its models:
 
-- `openai-codex/gpt-sol-latest`, the newest GPT Sol (GPT-6.1 Sol today)
-- `openai-codex/gpt-astra-latest`, the newest GPT Astra (GPT-6 Astra on
-  2026-10-01; from GPT-6.3 Astra on it hears audio, see "Audio" in
+- `openai-codex/gpt-sol-latest`, the newest GPT Sol
+- `openai-codex/gpt-astra-latest`, the newest GPT Astra (from GPT-6.3
+  Astra on it hears audio, see "Audio" in
   [openai_provider.md](openai_provider.md))
 - `openai-codex/gpt-reserve` (Luna Reserve; see
   [Codex Luna Reserve](codex_luna_reserve.md))
@@ -309,13 +309,14 @@ so it is deliberately absent from the level sets.
 All but `.cr` select a provider-neutral GPT family and run on the user's
 `/openaiProvider`; `.cr` is Codex-only and access-controlled.
 
-- `.c` / `.چ` and `.cm` / `.چم`: GPT-6.1 Sol with `medium` reasoning.
-- `.cl` / `.چل`: GPT-6.1 Sol with `low` reasoning.
-- `.ch` / `.چه`: GPT-6.1 Sol with `high` reasoning.
-- `.cx` / `.چخ`: GPT-6.1 Sol with `xhigh` reasoning.
-- `.cxx` / `.چخخ`: GPT-6.1 Sol with `max` reasoning.
+- `.c` / `.چ` and `.cm` / `.چم`: the newest GPT Sol with `medium` reasoning.
+- `.cl` / `.چل`: the newest GPT Sol with `low` reasoning.
+- `.ch` / `.چه`: the newest GPT Sol with `high` reasoning.
+- `.cx` / `.چخ`: the newest GPT Sol with `xhigh` reasoning.
+- `.cxx` / `.چخخ`: the newest GPT Sol with `max` reasoning.
 - `.as` / `.اس`, `.asm` / `.اسم`, `.asl` / `.اسل`, `.ash` / `.اسه`,
-  `.asx` / `.اسخ`, and `.asxx` / `.اسخخ`: the same ladder for GPT-6 Astra.
+  `.asx` / `.اسخ`, and `.asxx` / `.اسخخ`: the same ladder for the newest
+  GPT Astra.
 - `.cr` / `.چر`: Luna Reserve with `medium` reasoning.
 
 `.a` belongs to `advanced_get`, so Astra uses `.as`.
@@ -344,7 +345,7 @@ See [docs/codex_caching.md](codex_caching.md) for Codex prompt caching behavior.
 Use `.i` to enable image generation for a single request. It combines with
 model and reasoning prefixes, such as `.i .cl draw a fox`. Both access policies
 must allow the sender. An explicit Codex prefix takes precedence, otherwise the
-selected Codex model is used, falling back to GPT-6.1 Sol when the selected
+selected Codex model is used, falling back to the newest GPT Sol when the selected
 model is from another provider. Explicit non-Codex prefixes conflict with `.i`.
 
 Every streamed preview and completed image is sent separately to Telegram,

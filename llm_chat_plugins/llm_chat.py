@@ -775,16 +775,16 @@ MODEL_CHOICES = llm_models.public_model_choices()
 ADMIN_MODEL_CHOICES = llm_models.admin_model_choices()
 CODEX_MODEL_CHOICES = llm_models.codex_model_choices()
 
-# Chat model options including "Not Set" option for removing chat-specific model
-CHAT_MODEL_OPTIONS = {"": "Not Set (Use Personal Default)"}
-CHAT_MODEL_OPTIONS.update(MODEL_CHOICES)
 
+def _refresh_model_names() -> None:
+    """Names each GPT family after the model it points at now (`codex_aliases`).
 
-def _refresh_codex_model_names() -> None:
-    """Names each Codex alias after the model it points at now (`codex_aliases`).
-
-    Updated in place, as the ids stay the same and readers hold this dict.
+    The families everyone can pick are in `MODEL_CHOICES`, not only in the
+    Codex choices. Updated in place, as the ids stay the same and readers hold
+    these dicts.
     """
+    MODEL_CHOICES.update(llm_models.public_model_choices())
+    ADMIN_MODEL_CHOICES.update(llm_models.admin_model_choices())
     CODEX_MODEL_CHOICES.update(llm_models.codex_model_choices())
 
 
@@ -7693,11 +7693,11 @@ async def initialize_llm_chat():
     await load_smart_context_states()
 
     await codex_aliases.load()
-    _refresh_codex_model_names()
+    _refresh_model_names()
     _restart_background_task(
         CODEX_ALIASES_REFRESH_ATTRIBUTE,
         codex_aliases.refresh_forever(
-            notify=borg.send_log_alert, on_change=_refresh_codex_model_names
+            notify=borg.send_log_alert, on_change=_refresh_model_names
         ),
     )
 

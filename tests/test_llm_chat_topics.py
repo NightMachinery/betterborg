@@ -1849,6 +1849,23 @@ class TopicSettingsMenuTests(_TopicSettingsCase):
         )
         self.assertIn(f"(`{slug}`).", event.reply.await_args.args[0])
 
+    def test_the_model_menu_names_a_gpt_family_after_the_model_it_moved_to(self):
+        aliases = plugin.codex_aliases
+        levels = ("low", "medium", "high")
+        self.addCleanup(plugin._refresh_model_names)
+        with patch.dict(
+            aliases._resolved,
+            {
+                plugin.OPENAI_CODEX_SOL: aliases.Resolution("gpt-7.5-sol", levels),
+                plugin.OPENAI_CODEX_ASTRA: aliases.Resolution("gpt-7.6-astra", levels),
+            },
+        ):
+            plugin._refresh_model_names()
+            choices = plugin._model_choices_for_access(admin_p=False, codex_p=False)
+            self.assertEqual(choices[plugin.GPT_SOL], "GPT-7.5 Sol")
+            self.assertEqual(choices[plugin.GPT_ASTRA], "GPT-7.6 Astra")
+            self.assertEqual(plugin._model_display_name(plugin.GPT_SOL), "GPT-7.5 Sol")
+
     def test_get_model_here_shows_no_resolution_for_a_pinned_model(self):
         self.chats.set_model(USER_ID, self.TOPIC_MODEL)
         event = self.command(plugin.get_model_here_handler, "/getModelHere")
