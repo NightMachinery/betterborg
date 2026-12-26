@@ -4520,6 +4520,15 @@ def _vertex_refusal(model: str, service: str) -> Optional[str]:
     )
 
 
+def _reasoning_kwargs(model: str, level: str) -> dict:
+    """The litellm arguments that ask MODEL for the reasoning effort LEVEL."""
+    if level == "xhigh" and is_native_gemini(model):
+        #: litellm (1.104.0) refuses `xhigh` for Gemini, which takes it, so
+        #: send the request field that litellm would otherwise fill in.
+        return {"thinkingConfig": {"thinkingLevel": level, "includeThoughts": True}}
+    return {"reasoning_effort": level}
+
+
 def _create_retry_logger():
     """Create a logger function that saves model call details to a temp file."""
 
@@ -15134,7 +15143,7 @@ async def _generate_response(req: GenerationRequest) -> GenerationResult:
             reasoning, level=openai_providers.openrouter_level(reasoning.level)
         )
     if reasoning.level:
-        api_kwargs["reasoning_effort"] = reasoning.level
+        api_kwargs.update(_reasoning_kwargs(model_in_use, reasoning.level))
 
     if json_mode and not is_codex_model_p:
         api_kwargs["response_format"] = {"type": "json_object"}
