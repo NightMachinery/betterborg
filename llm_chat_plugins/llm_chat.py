@@ -49,6 +49,7 @@ from google.api_core import exceptions as google_exceptions
 from telethon import events, errors, functions
 from telethon.tl.functions.messages import GetMessagesReactionsRequest
 from telethon.tl.types import (
+    DocumentAttributeAudio,
     Message,
     MessageActionRequestedPeerSentMe,
     MessageMediaUnsupported,
@@ -214,7 +215,7 @@ from uniborg.stream_driver import (
     StreamMode,
 )
 from uniborg import guest_util, username_util
-from uniborg import media_lookup, media_store
+from uniborg import lesson_speech, media_lookup, media_store
 from uniborg import tg_format
 from uniborg import tg_raw
 
@@ -633,6 +634,9 @@ PROMPT_REPLACEMENTS.update(COMPACT_PROMPTS)
 #: Shortcut to the language it teaches. `.tl`, `.th`, `.tm`, `.tn` and `.tx` are
 #: effort prefixes, and `.as`, `.ch`, `.cl`, `.cm` and `.cr` are model prefixes.
 LESSON_LANGUAGES = {".de": "German"}
+#: What the 🔊 buttons under a lesson speak. A second language needs its code in
+#: the button's data, since a press names no lesson.
+LESSON_SPEECH_LANGUAGE = "de-DE"
 
 
 def _lesson_prompt(language: str) -> str:
@@ -1030,6 +1034,7 @@ METADATA_MODES = {
 
 
 STREAM_CALLBACK_PREFIX = "stream:"
+LESSON_SPEECH_CALLBACK_PREFIX = "lesson:"
 GEMINI_PROVIDER_CALLBACK_PREFIX = "geminiprovider:"
 OPENAI_PROVIDER_CALLBACK_PREFIX = "openaiprovider:"
 KEYS_CALLBACK_PREFIX = "keys:"
@@ -12819,6 +12824,12 @@ async def callback_handler(event):
         )
         return
 
+    if data_str.startswith(LESSON_SPEECH_CALLBACK_PREFIX):
+        await _lesson_speech_press(
+            event, data_str[len(LESSON_SPEECH_CALLBACK_PREFIX) :]
+        )
+        return
+
     if data_str.startswith(CODEX_PANEL_CALLBACK_PREFIX):
         await _codex_panel_press(
             event, data_str[len(CODEX_PANEL_CALLBACK_PREFIX) :]
@@ -14568,8 +14579,6 @@ async def _handle_tts_response(event, response_text: str):
 
         try:
             # Send as voice message with proper attributes
-            from telethon.tl.types import DocumentAttributeAudio
-
             async with borg.action(event.chat, "audio") as action:
                 await event.client.send_file(
                     event.chat_id,
@@ -15636,16 +15645,20 @@ async def _antigravity_image_reply(event, prompt):
         await util.edit_message(status, BOT_META_INFO_PREFIX + str(exc), parse_mode=None)
 
 
-async def _edit_or_reply_rich(event, response, markdown: str) -> None:
-    """Make RESPONSE show rich MARKDOWN, or replace it with a reply that does."""
+async def _edit_or_reply_rich(event, response, markdown: str, **kwargs) -> None:
+    """Make RESPONSE show rich MARKDOWN, or replace it with a reply that does.
+
+    KWARGS (`buttons`) go to whichever request shows it.
+    """
     try:
-        await tg_raw.edit_rich_markdown(event, response, markdown)
+        await tg_raw.edit_rich_markdown(event, response, markdown, **kwargs)
         return
     except errors.MessageNotModifiedError:
         return
     except media_lookup.RICH_DELIVERY_ERRORS:
         await tg_raw.send_rich_markdown(
             event, markdown, topic_id=_thread_topic_id(event), reply_to=event.id,
+            **kwargs,
         )
     try:
         await response.delete()
@@ -15658,6 +15671,109 @@ async def _deliver_media_profile(event, response, text):
         await _edit_or_reply_rich(event, response, markdown)
 
     return await media_lookup.deliver(update_or_reply, text)
+
+
+def _lesson_buttons(text: str) -> Optional[list]:
+    """The 🔊 buttons under the lesson answer TEXT; None when it has no sentence."""
+    if not IS_BOT or not lesson_speech.sentences(text):
+        return None
+    return [
+        [
+            tg_compat.callback_button(
+                label, data=f"{LESSON_SPEECH_CALLBACK_PREFIX}{speed.value}"
+            )
+            for speed, label in LESSON_SPEECH_LABELS.items()
+        ]
+    ]
+
+
+async def _add_lesson_buttons(event, response, text: str) -> None:
+    """Puts the 🔊 buttons under a lesson answer sent as classic text."""
+    buttons = _lesson_buttons(text)
+    if isinstance(response, draft_stream.DraftAnswerMessage):
+        response = response.message
+    if buttons is None or response is None:
+        return
+    try:
+        await tg_raw.edit_buttons(event, response, buttons)
+    except errors.RPCError as e:
+        logger.warning("Could not add the lesson's speech buttons: %r", e)
+
+
+LESSON_SPEECH_LABELS = {
+    lesson_speech.Speed.SLOW: "🔊 Slowly",
+    lesson_speech.Speed.NORMAL: "🔊 Normal speed",
+}
+#: Presses being answered, as (chat id, message id, speed).
+_LESSON_SPEECH_PENDING = set()
+
+
+def _gemini_speech_keys(user_id: int) -> list:
+    """USER_ID's Gemini keys for speech, AI Studio's first.
+
+    Whatever /geminiProvider says: only AI Studio gives speech for free.
+    """
+    return [
+        lesson_speech.Voice(api_key=credential.api_key, provider=provider)
+        for provider in (gemini_providers.AI_STUDIO, gemini_providers.VERTEX)
+        for credential in _credential_chain(user_id, provider)
+    ]
+
+
+async def _lesson_speech_press(event, value: str) -> None:
+    """Answers a 🔊 button with the lesson sentences of its message, spoken.
+
+    The presser's Gemini key pays, in the voice they chose.
+    """
+    speed = lesson_speech.Speed(value)
+    message = await event.get_message()
+    texts = (
+        lesson_speech.sentences(await _history_message_text(message)) if message else []
+    )
+    if not texts:
+        await event.answer("I can't find the sentences of this answer.", alert=True)
+        return
+    pending = (event.chat_id, message.id, speed)
+    if pending in _LESSON_SPEECH_PENDING:
+        await event.answer("Already on it…")
+        return
+    _LESSON_SPEECH_PENDING.add(pending)
+    try:
+        await event.answer("Making the voice message…")
+        user_id = event.sender_id
+        speech = await lesson_speech.speak(
+            texts,
+            speed=speed,
+            voice=chat_manager.get_tts_voice_override(event.chat_id)
+            or user_manager.get_tts_global_voice(user_id),
+            language_code=LESSON_SPEECH_LANGUAGE,
+            keys=_gemini_speech_keys(user_id),
+            user_id=user_id,
+        )
+        #: The prefix keeps the voice message out of the model's history.
+        caption = f"{BOT_META_INFO_PREFIX}{LESSON_SPEECH_LABELS[speed]}"
+        if speech.lighter_p:
+            caption += "\nGemini's lighter voice: the better one is used up for now."
+        voice_file = io.BytesIO(speech.data)
+        voice_file.name = "lesson.ogg"
+        await event.client.send_file(
+            await event.get_input_chat(),
+            voice_file,
+            voice_note=True,
+            caption=caption,
+            parse_mode=None,
+            reply_to=message.id,
+            attributes=[DocumentAttributeAudio(duration=speech.seconds, voice=True)],
+        )
+    except lesson_speech.SpeechUnavailable as e:
+        await send_info_message(event, str(e), parse_mode=None)
+    except Exception:
+        logger.warning("Could not speak a lesson", exc_info=True)
+        await send_info_message(
+            event, "The voice message failed. Please try again.", parse_mode=None
+        )
+    finally:
+        _LESSON_SPEECH_PENDING.discard(pending)
 
 
 async def _deliver_lesson(event, response, text: str) -> bool:
@@ -15678,7 +15794,7 @@ async def _deliver_lesson(event, response, text: str) -> bool:
         if message is None:
             return False
     try:
-        await _edit_or_reply_rich(event, message, text)
+        await _edit_or_reply_rich(event, message, text, buttons=_lesson_buttons(text))
     except media_lookup.RICH_DELIVERY_ERRORS as e:
         logger.warning("Telegram refused a rich lesson (%r); sending it classic", e)
         return False
@@ -16064,6 +16180,8 @@ async def _chat_handler(
                         send_new_on_head_failure=True,
                         strict_delivery=True,
                     )
+                    if lesson_p:
+                        await _add_lesson_buttons(event, response_message, final_text)
         else:
             # If we sent an image but have no text, delete the "..." message
             try:

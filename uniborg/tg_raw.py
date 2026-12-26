@@ -23,7 +23,9 @@ _log = logging.getLogger(__name__)
 GUEST_RESULT_TYPE = "article"
 
 
-async def send_rich_markdown(event, markdown: str, *, topic_id=None, reply_to=None):
+async def send_rich_markdown(
+    event, markdown: str, *, topic_id=None, reply_to=None, buttons=None
+):
     """Post server-rendered Markdown in a normal chat."""
     return await event.client(
         functions.messages.SendMessageRequest(
@@ -31,17 +33,20 @@ async def send_rich_markdown(event, markdown: str, *, topic_id=None, reply_to=No
             message="",
             rich_message=types.InputRichMessageMarkdown(markdown=markdown),
             no_webpage=True,
-            reply_to=types.InputReplyToMessage(
-                reply_to_msg_id=reply_to or topic_id,
-                top_msg_id=topic_id if reply_to else None,
-            )
-            if reply_to or topic_id
-            else None,
+            reply_markup=_reply_markup(event.client, buttons),
+            reply_to=(
+                types.InputReplyToMessage(
+                    reply_to_msg_id=reply_to or topic_id,
+                    top_msg_id=topic_id if reply_to else None,
+                )
+                if reply_to or topic_id
+                else None
+            ),
         )
     )
 
 
-async def edit_rich_markdown(event, message, markdown: str):
+async def edit_rich_markdown(event, message, markdown: str, *, buttons=None):
     """Replace a classic response message with server-rendered Markdown."""
     return await event.client(
         functions.messages.EditMessageRequest(
@@ -50,6 +55,18 @@ async def edit_rich_markdown(event, message, markdown: str):
             message="",
             rich_message=types.InputRichMessageMarkdown(markdown=markdown),
             no_webpage=True,
+            reply_markup=_reply_markup(event.client, buttons),
+        )
+    )
+
+
+async def edit_buttons(event, message, buttons):
+    """Give MESSAGE these BUTTONS and leave its content alone."""
+    return await event.client(
+        functions.messages.EditMessageRequest(
+            peer=await event.get_input_chat(),
+            id=message.id,
+            reply_markup=_reply_markup(event.client, buttons),
         )
     )
 

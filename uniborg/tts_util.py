@@ -7,7 +7,6 @@ import tempfile
 import wave
 import os
 import struct
-import mimetypes
 import asyncio
 from typing import Optional
 from uniborg import gemini_providers, prompts, util, llm_util
@@ -113,14 +112,26 @@ def _convert_to_wav(audio_data: bytes, mime_type: str) -> bytes:
     return header + audio_data
 
 
-async def _convert_wav_to_ogg(wav_path: str, ogg_path: str):
-    """Convert WAV file to OGG with Opus codec for Telegram voice messages."""
+#: Gemini 3.8 speaks from the very first sample, which sounds cut off.
+LEAD_IN_MS = 250
+
+
+async def _convert_wav_to_ogg(wav_path: str, ogg_path: str, *, lead_in_ms: int = 0):
+    """Convert WAV file to OGG with Opus codec for Telegram voice messages.
+
+    LEAD_IN_MS of silence come first, with the sound's first instant faded in.
+    """
     try:
         # Use asyncio subprocess instead of ffmpeg.run() to avoid blocking
         cmd = [
             "ffmpeg",
             "-i",
             wav_path,
+            *(
+                ["-af", f"afade=t=in:d=0.01,adelay={lead_in_ms}:all=1"]
+                if lead_in_ms
+                else []
+            ),
             "-acodec",
             "libopus",
             "-ab",
@@ -165,6 +176,8 @@ async def generate_tts_audio(
     template_mode: bool = True,
     style_prompt: Optional[str] = None,
     gemini_provider: str = gemini_providers.AI_STUDIO,
+    delivery: Optional[str] = None,
+    language_code: Optional[str] = None,
 ) -> str:
     """
     Generate TTS audio using Gemini's speech generation API.
@@ -178,6 +191,11 @@ async def generate_tts_audio(
         template_mode: If True, wraps the text in a special instruction template.
         style_prompt: A custom style prompt to use when template_mode is True.
         gemini_provider: Where to run MODEL; Vertex AI names it differently.
+        delivery: How to speak, for a Gemini 3.8 model. Those read their text
+            word for word, instructions included, and take the style beside it;
+            no template is used then.
+        language_code: The language of TEXT, such as "de-DE"; by default the
+            model decides.
 
     Returns:
         Path to the generated OGG file (Telegram voice message format)
@@ -190,11 +208,13 @@ async def generate_tts_audio(
 
     # --- Start of new templating logic ---
     final_text = text
-    if template_mode:
+    if template_mode and delivery is None:
         style_to_use = (
             style_prompt if style_prompt is not None else prompts.read("tts/style")
         )
-        final_text = prompts.read("tts/read-aloud").format(style_to_use=style_to_use, text=text)
+        final_text = prompts.read("tts/read-aloud").format(
+            style_to_use=style_to_use, text=text
+        )
     # --- End of new templating logic ---
 
     # Create client using the shared helper function; no buffer needed for non-streaming.
@@ -212,7 +232,14 @@ async def generate_tts_audio(
         types.Content(
             role="user",
             parts=[
-                types.Part.from_text(text=final_text),
+                (
+                    types.Part.from_text(text=final_text)
+                    if delivery is None
+                    else types.Part(
+                        text=final_text,
+                        speech_metadata=types.SpeechMetadata(style=delivery),
+                    )
+                ),
             ],
         ),
     ]
@@ -225,15 +252,12 @@ async def generate_tts_audio(
         ),
         response_modalities=["audio"],
         speech_config=types.SpeechConfig(
+            language_code=language_code,
             voice_config=types.VoiceConfig(
                 prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name=voice)
-            )
+            ),
         ),
     )
-
-    # Create temporary OGG file
-    with tempfile.NamedTemporaryFile(suffix=".ogg", delete=False) as ogg_file:
-        ogg_filename = ogg_file.name
 
     # Use non-streaming (unary) API call for simplicity and robustness
     response = await client.aio.models.generate_content(
@@ -249,14 +273,18 @@ async def generate_tts_audio(
     except (IndexError, AttributeError):
         raise Exception("No audio data returned from TTS API")
 
+    # Create temporary OGG file
+    with tempfile.NamedTemporaryFile(suffix=".ogg", delete=False) as ogg_file:
+        ogg_filename = ogg_file.name
+
     # Create temporary WAV file
     with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as wav_file:
         wav_filename = wav_file.name
 
     try:
-        # Convert to WAV format if needed, or use extension from mime type
-        file_extension = mimetypes.guess_extension(mime_type)
-        if file_extension is None or file_extension != ".wav":
+        #: Gemini 3.8 sends a whole WAV file, older models bare samples. The
+        #: MIME type cannot tell: Python 3.14 knows no extension for audio/wav.
+        if not combined_audio_data.startswith(b"RIFF"):
             # Convert to WAV using proper header
             wav_data = _convert_to_wav(combined_audio_data, mime_type)
             async with aiofiles.open(wav_filename, "wb") as f:
@@ -267,7 +295,11 @@ async def generate_tts_audio(
                 await f.write(combined_audio_data)
 
         # Convert WAV to OGG with Opus codec for Telegram
-        await _convert_wav_to_ogg(wav_filename, ogg_filename)
+        await _convert_wav_to_ogg(
+            wav_filename,
+            ogg_filename,
+            lead_in_ms=0 if delivery is None else LEAD_IN_MS,
+        )
 
         return ogg_filename
 

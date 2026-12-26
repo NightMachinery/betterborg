@@ -53,7 +53,29 @@ in two ways:
   message or the answer is too long for one. A draft is sent in that form first,
   then turned rich.
 
-Another language is one more line in `LESSON_LANGUAGES` in `llm_chat.py`.
+Another language is one more line in `LESSON_LANGUAGES` in `llm_chat.py`, plus its
+code for the voice (`LESSON_SPEECH_LANGUAGE`).
+
+### The 🔊 buttons
+
+Under an answer with at least one lesson sentence, **🔊 Slowly** and **🔊 Normal
+speed** send its German sentences as one voice message, each once, with a pause
+after each. Nothing else is read: `lesson_speech.sentences` takes only the bold
+lines that have a table of their own words below, from the message itself, so the
+buttons also work after a restart.
+
+- **Voice and key:** Gemini 3.8 Flash TTS in the voice set with the bot's voice
+  setting. The person who presses pays, with their AI Studio key first and Vertex AI
+  only after it, whatever `/geminiProvider` says.
+- **Limits:** when every key is used up, Gemini 3.8 Flash-Lite TTS speaks with the
+  same voice name, and the caption says so. When that is used up too, the bot says it in
+  one line.
+- **Kept sounds:** `~/.borg/lesson_speech.sqlite3` keeps each one for 180 days after
+  its last use, 200 MB at most.
+- **Style:** these models read their text word for word, instructions included. The
+  pace therefore goes into `speech_metadata.style`, not into the text.
+- The voice message is left out of the model's history. Answers in guest mode have no
+  buttons.
 
 ## Rich messages in history
 
