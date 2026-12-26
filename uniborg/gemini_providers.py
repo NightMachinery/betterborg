@@ -11,7 +11,7 @@ from uniborg.constants import (
     GEMINI_FLASH_3,
     GEMINI_FLASH_LATEST,
     GEMINI_FLASH_LITE_LATEST,
-    GEMINI_HYDROGEN,
+    GEMINI_HELIUM,
     GEMINI_NEON,
 )
 
@@ -20,7 +20,7 @@ AI_STUDIO = "gemini"
 VERTEX = "vertex"
 ANTIGRAVITY = "antigravity"
 
-GEMINI_4_CHAT_MODELS = (GEMINI_HYDROGEN, GEMINI_NEON, GEMINI_CARBON)
+GEMINI_4_CHAT_MODELS = (GEMINI_HELIUM, GEMINI_NEON, GEMINI_CARBON)
 
 LABELS = {
     AI_STUDIO: "Google AI Studio",
@@ -47,9 +47,8 @@ VERTEX_LATEST_IDS = {
     GEMINI_FLASH_LITE_LATEST: VERTEX_FLASH_LITE_BASELINE,
 }
 
-#: Chat models Vertex AI serves (checked 2026-10-16). `gemini-3-pro-preview`
-#: exists only on AI Studio, and the `-latest` aliases are sent as
-#: `VERTEX_LATEST_IDS` says.
+#: Chat models Vertex AI serves (checked 2026-10-16; Helium in Google's docs on
+#: 2026-12-26). The `-latest` aliases are sent as `VERTEX_LATEST_IDS` says.
 VERTEX_CHAT_MODELS = (
     *GEMINI_4_CHAT_MODELS,
     GEMINI_FLASH_LATEST,

@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, patch
 
 from telethon import events, types
 from test_prompt_cache_stability import _load_llm_chat
-from uniborg.constants import GEMINI_FLASH_LATEST
+from uniborg.constants import GEMINI_HELIUM
 
 plugin = _load_llm_chat()
 BOT_ID = 4141
@@ -106,7 +106,7 @@ class GroupUsernameTests(unittest.TestCase):
             with self.subTest(text=text):
                 stripped = plugin.strip_leading_bot_username(text)
                 result = plugin._detect_and_process_message_prefix(stripped)
-                self.assertEqual(result.model, GEMINI_FLASH_LATEST)
+                self.assertEqual(result.model, GEMINI_HELIUM)
                 self.assertEqual(result.processed_text, "hello")
         for text in ("ask @ChatTestAI now", "@OtherAI hi", "@ChatTestAIExtra hi"):
             self.assertEqual(plugin.strip_leading_bot_username(text), text)

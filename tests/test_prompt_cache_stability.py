@@ -9,7 +9,7 @@ from telethon import types
 
 from uniborg import codex_util, tg_compat
 from uniborg.constants import (
-    GEMINI_FLASH_LATEST,
+    GEMINI_HELIUM,
     GEMINI_FLASH_LITE_LATEST,
     OPENAI_CODEX_SOL,
 )
@@ -185,7 +185,7 @@ class ModelPrefixAfterMentionTests(unittest.TestCase):
     def test_leading_mention_then_flash_prefix(self):
         result = self._detect_after_leading_mention_strip("@vlm_chat_bot .f hello")
 
-        self.assertEqual(result.model, GEMINI_FLASH_LATEST)
+        self.assertEqual(result.model, GEMINI_HELIUM)
         self.assertEqual(result.processed_text, "hello")
 
     def test_leading_mention_then_flash_lite_prefix(self):
@@ -197,7 +197,7 @@ class ModelPrefixAfterMentionTests(unittest.TestCase):
     def test_leading_mention_recent_mode_keeps_existing_prefix_behavior(self):
         result = self._detect_after_leading_mention_strip("@vlm_chat_bot .s .f hello")
 
-        self.assertEqual(result.model, GEMINI_FLASH_LATEST)
+        self.assertEqual(result.model, GEMINI_HELIUM)
         self.assertEqual(result.processed_text, ".s hello")
 
     def test_non_leading_mention_does_not_enable_prefix(self):
@@ -209,7 +209,7 @@ class ModelPrefixAfterMentionTests(unittest.TestCase):
     def test_direct_prefix_still_works(self):
         result = self.llm_chat._detect_and_process_message_prefix(".f hello")
 
-        self.assertEqual(result.model, GEMINI_FLASH_LATEST)
+        self.assertEqual(result.model, GEMINI_HELIUM)
         self.assertEqual(result.processed_text, "hello")
 
 

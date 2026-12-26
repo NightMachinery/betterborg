@@ -1723,10 +1723,10 @@ class TopicSettingsMenuTests(_TopicSettingsCase):
         self.assertEqual((flow["type"], flow["chat_id"]), ("topicmodel", USER_ID))
 
         self.press(
-            f"topicmodel_{plugin.bot_util.sanitize_callback_data(self.LEVEL_MODEL)}"
+            f"topicmodel_{plugin.bot_util.sanitize_callback_data(plugin.GEMINI_HELIUM)}"
         )
 
-        self.assertEqual(self.topics.get_model(self.key()), self.LEVEL_MODEL)
+        self.assertEqual(self.topics.get_model(self.key()), plugin.GEMINI_HELIUM)
         self.assertIsNone(self.chats.get_model(USER_ID))
 
     def test_outside_topics_the_model_menu_is_unchanged(self):
@@ -1766,10 +1766,10 @@ class TopicSettingsMenuTests(_TopicSettingsCase):
 
     def test_a_chat_press_in_a_topic_keeps_the_apply_to_row(self):
         press = self.press(
-            f"chatmodel_{plugin.bot_util.sanitize_callback_data(self.CHAT_MODEL)}"
+            f"chatmodel_{plugin.bot_util.sanitize_callback_data(plugin.GEMINI_HELIUM)}"
         )
 
-        self.assertEqual(self.chats.get_model(USER_ID), self.CHAT_MODEL)
+        self.assertEqual(self.chats.get_model(USER_ID), plugin.GEMINI_HELIUM)
         self.assert_apply_to_row(
             press.edit.await_args.kwargs["buttons"],
             "model",
@@ -1865,6 +1865,13 @@ class TopicSettingsMenuTests(_TopicSettingsCase):
             self.assertEqual(choices[plugin.GPT_SOL], "GPT-7.5 Sol")
             self.assertEqual(choices[plugin.GPT_ASTRA], "GPT-7.6 Astra")
             self.assertEqual(plugin._model_display_name(plugin.GPT_SOL), "GPT-7.5 Sol")
+
+    def test_the_default_model_has_a_name_though_the_menu_omits_it(self):
+        choices = plugin._model_choices_for_access(admin_p=False, codex_p=False)
+        self.assertNotIn(plugin.DEFAULT_MODEL, choices)
+        self.assertEqual(
+            plugin._model_display_name(plugin.DEFAULT_MODEL), "Gemini Flash (Latest)"
+        )
 
     def test_get_model_here_shows_no_resolution_for_a_pinned_model(self):
         self.chats.set_model(USER_ID, self.TOPIC_MODEL)

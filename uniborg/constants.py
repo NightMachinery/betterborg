@@ -9,8 +9,7 @@ GEMINI_STT_LATEST = "gemini/gemini-flash-latest"
 # GEMINI_FLASH_LATEST = GEMINI_FLASH_3
 GEMINI_FLASH_LATEST = "gemini/gemini-flash-latest"
 GEMINI_FLASH_LITE_LATEST = "gemini/gemini-flash-lite-latest"
-GEMINI_PRO_LATEST = "gemini/gemini-3-pro-preview"
-GEMINI_HYDROGEN = "gemini/gemini-4-hydrogen"
+GEMINI_HELIUM = "gemini/gemini-helium"
 GEMINI_NEON = "gemini/gemini-4-neon"
 GEMINI_CARBON = "gemini/gemini-4-carbon"
 
@@ -46,6 +45,10 @@ OPENAI_CODEX_ASTRA = "openai-codex/gpt-astra-latest"
 OPENAI_CODEX_LUNA_RESERVE = "openai-codex/gpt-reserve"
 #: The Codex catalog's "latest workhorse model"; Astra is its frontier one.
 OPENAI_CODEX_LATEST = OPENAI_CODEX_SOL
+
+#: DeepSeek's and Mistral's own ids for their newest model of each line.
+DEEPSEEK_FLASH = "deepseek/deepseek-flash"
+MISTRAL_LARGE_LATEST = "mistral/mistral-large-latest"
 
 ##
 CHAT_TITLE_MODEL = GEMINI_FLASH_LITE_LATEST

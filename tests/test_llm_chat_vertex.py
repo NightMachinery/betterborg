@@ -13,6 +13,8 @@ from uniborg import gemini_providers, guest_util, title_util
 VERTEX = gemini_providers.VERTEX
 AI_STUDIO = gemini_providers.AI_STUDIO
 FLASH = "gemini/gemini-2.5-flash"
+#: A Gemini id that `VERTEX_CHAT_MODELS` does not list.
+AI_STUDIO_ONLY = "gemini/gemini-9-ultra"
 USER_ID = 999000771
 
 
@@ -107,11 +109,11 @@ class RoutingTests(unittest.TestCase):
         self.assertIsNone(plugin._vertex_refusal(plugin.GEMINI_FLASH_LATEST, VERTEX))
 
     def test_a_model_vertex_lacks_is_refused_with_the_way_out(self):
-        refusal = plugin._vertex_refusal(plugin.GEMINI_PRO_LATEST, VERTEX)
+        refusal = plugin._vertex_refusal(AI_STUDIO_ONLY, VERTEX)
         self.assertIn("not available on Vertex AI", refusal)
         self.assertIn("/geminiProvider", refusal)
         self.assertIsNone(plugin._vertex_refusal(FLASH, VERTEX))
-        self.assertIsNone(plugin._vertex_refusal(plugin.GEMINI_PRO_LATEST, AI_STUDIO))
+        self.assertIsNone(plugin._vertex_refusal(AI_STUDIO_ONLY, AI_STUDIO))
 
     def test_vertex_attachments_are_sent_inline(self):
         self.assertTrue(plugin.is_native_gemini_files_mode(FLASH))
@@ -121,7 +123,7 @@ class RoutingTests(unittest.TestCase):
 
 
 class RequestShapeTests(unittest.TestCase):
-    def _api_kwargs(self, provider, *, model=FLASH):
+    def _api_kwargs(self, provider, *, model=FLASH, tools=(), effort=None):
         event = guest_util.GuestEvent(_query(f"{BOT_USERNAME} hi"))
         request = plugin.GenerationRequest(
             event=event,
@@ -130,8 +132,8 @@ class RequestShapeTests(unittest.TestCase):
             model=model,
             model_capabilities={},
             api_key="k",
-            prefs=SimpleNamespace(json_mode=False, enabled_tools=[]),
-            prefix_effort=None,
+            prefs=SimpleNamespace(json_mode=False, enabled_tools=list(tools)),
+            prefix_effort=effort,
             image_generation=False,
             warnings=[],
             surface=plugin.GenerationSurface.GUEST,
@@ -168,6 +170,26 @@ class RequestShapeTests(unittest.TestCase):
         self.assertEqual(kwargs["model"], "gemini/gemini-3.8-flash")
         kwargs = self._api_kwargs(AI_STUDIO, model=plugin.GEMINI_FLASH_LATEST)
         self.assertEqual(kwargs["model"], plugin.GEMINI_FLASH_LATEST)
+
+    def test_extra_high_effort_is_sent_as_geminis_own_field(self):
+        #: litellm refuses `reasoning_effort="xhigh"` for Gemini.
+        for model in (plugin.GEMINI_HELIUM, plugin.GEMINI_NEON):
+            for provider in (AI_STUDIO, VERTEX):
+                with self.subTest(model=model, provider=provider):
+                    kwargs = self._api_kwargs(provider, model=model, effort="xhigh")
+                    self.assertNotIn("reasoning_effort", kwargs)
+                    config = kwargs["thinkingConfig"]
+                    self.assertEqual(config["thinkingLevel"], "xhigh")
+        kwargs = self._api_kwargs(AI_STUDIO, model=plugin.GEMINI_NEON, effort="high")
+        self.assertEqual(kwargs["reasoning_effort"], "high")
+        self.assertNotIn("thinkingConfig", kwargs)
+
+    def test_helium_drops_search_so_that_free_keys_work(self):
+        tools = ("googleSearch", "urlContext")
+        kwargs = self._api_kwargs(AI_STUDIO, model=plugin.GEMINI_HELIUM, tools=tools)
+        self.assertEqual(kwargs["tools"], [{"urlContext": {}}])
+        kwargs = self._api_kwargs(AI_STUDIO, model=plugin.GEMINI_NEON, tools=tools)
+        self.assertEqual(kwargs["tools"], [{"googleSearch": {}}, {"urlContext": {}}])
 
     def test_ai_studio_requests_are_unchanged(self):
         kwargs = self._api_kwargs(AI_STUDIO)
@@ -206,7 +228,7 @@ class ProviderPanelTests(unittest.TestCase):
             patch.object(
                 plugin.user_manager,
                 "get_prefs",
-                return_value=SimpleNamespace(model=plugin.GEMINI_PRO_LATEST),
+                return_value=SimpleNamespace(model=AI_STUDIO_ONLY),
             )
         )
         self.request_key = stack.enter_context(

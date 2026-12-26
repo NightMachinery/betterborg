@@ -3,7 +3,7 @@
 The private pilot runs the official Google Antigravity ACP agent (1.5.0).
 Each approved bot admin signs in with their personal Google account and uses
 that account's Antigravity plan allowance. Gemini chat uses the models Google
-exposes to that account. Hydrogen, Neon, and Carbon are in `/setModel`.
+exposes to that account. Helium and Neon are in `/setModel`.
 [Google's ACP guidance](https://discuss.ai.google.dev/t/conflicting-guidance-on-using-t3-code-with-personal-google-ai-subscriptions/197131/3)
 [Google's model availability](https://antigravity.google/docs/models)
 

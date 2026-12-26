@@ -78,21 +78,18 @@ These are set by `emoji=` on each `ModelSpec` in `uniborg/llm_models.py`;
 change them there. A test requires the registered models' emoji to be
 distinct.
 
-- ⚡ Gemini Flash (Latest), `gemini/gemini-flash-latest`
+- 🎈 Gemini Helium
+- 💡 Gemini 4 Neon
 - 🪶 Gemini Flash Lite (Latest), `gemini/gemini-flash-lite-latest`
-- 🌩️ Gemini 2.5 Flash
-- 💥 Gemini 3 Flash
-- 💎 Gemini 3 Pro
+- ⚡ Gemini Flash (Latest), `gemini/gemini-flash-latest`
+- 🔬 Gemini 4 Carbon
 - 🌞 GPT Sol Latest (OpenRouter), `openrouter/~openai/gpt-sol-latest`
-- ☀️ GPT Sol (Codex), the newest; named after its model, such as GPT-6.1 Sol
+- ☀️ GPT Sol (Codex), the newest; named after its model
 - ✨ GPT Astra (Codex), the newest
 - 🌙 Luna Reserve (Codex)
 - 🌕 GPT Luna (Codex), the newest
-- 🐋 DeepSeek Chat
-- 🐳 DeepSeek Reasoner
-- 🌬️ Mistral Medium
-- 🧙 Magistral Medium
-- 🖼️ Pixtral Large
+- 🐋 DeepSeek Flash (Latest)
+- 🌬️ Mistral Large (Latest)
 
 A custom model id gets its provider's emoji (`_synthesized_spec`): 🔷 Codex,
 ♊ Gemini, 🔀 OpenRouter, and 🤖 for anything else.
@@ -109,19 +106,16 @@ A bot cannot have Telegram Premium, so the only icons it may set are
 Telegram's 112 default topic icons (`inputStickerSetEmojiDefaultTopicIcons`,
 the Bot API's `getForumTopicIconStickers`); any other custom emoji needs
 Premium. `TopicIcons` loads that set once per process and finds an icon by
-its emoji. A model whose emoji is in the set uses it (⚡, 💎, 🤖); the others
+its emoji. A model whose emoji is in the set uses it (⚡, 💡, 🔬, 🤖); the others
 use a stand-in (`TOPIC_ICON_STAND_INS` in `uniborg/llm_models.py`):
 
+- 🎈 Helium: 🎉
 - 🪶 Flash Lite: 💡
-- 🌩️ Gemini 2.5 Flash: ⛅
-- 💥 Gemini 3 Flash: 🔥
 - 🌞 and ☀️ Sol: ⭐
 - ✨ Astra: 🔭
 - 🌙 Luna Reserve and 🌕 Luna: 🔮
-- 🐋 and 🐳 DeepSeek: 🐟
-- 🌬️ Mistral Medium: 💬
-- 🧙 Magistral: 🎩
-- 🖼️ Pixtral: 🎨
+- 🐋 DeepSeek: 🐟
+- 🌬️ Mistral: 💬
 - 🔷 Codex custom ids: 💻
 - ♊ Gemini custom ids: 💎
 - 🔀 OpenRouter custom ids: 🤖

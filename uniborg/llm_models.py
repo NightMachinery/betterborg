@@ -16,17 +16,17 @@ from uniborg import codex_util
 from uniborg import openai_providers
 from uniborg.codex_aliases import OPENAI_REASONING_LEVELS
 from uniborg.constants import (
+    DEEPSEEK_FLASH,
     GEMINI_CARBON,
     GEMINI_FLASH_2_5,
-    GEMINI_FLASH_3,
     GEMINI_FLASH_LATEST,
     GEMINI_FLASH_LITE_LATEST,
-    GEMINI_HYDROGEN,
+    GEMINI_HELIUM,
     GEMINI_NEON,
-    GEMINI_PRO_LATEST,
     GPT_ASTRA,
     GPT_LUNA,
     GPT_SOL,
+    MISTRAL_LARGE_LATEST,
     OPENAI_CODEX_ASTRA,
     OPENAI_CODEX_LUNA,
     OPENAI_CODEX_SOL,
@@ -170,10 +170,17 @@ def is_gemini_model_p(model: str) -> bool:
 MODEL_SPECS = [
     ## Gemini
     ModelSpec(
-        GEMINI_FLASH_LATEST,
-        "Gemini Flash (Latest)",
-        GEMINI_REASONING_LEVELS,
-        emoji="⚡",
+        GEMINI_HELIUM,
+        "Gemini Helium",
+        GEMINI_4_EXTENDED_REASONING_LEVELS,
+        emoji="🎈",
+    ),
+    ModelSpec(
+        GEMINI_NEON,
+        "Gemini 4 Neon",
+        GEMINI_4_EXTENDED_REASONING_LEVELS,
+        default_reasoning="high",
+        emoji="💡",
     ),
     ModelSpec(
         GEMINI_FLASH_LITE_LATEST,
@@ -181,23 +188,21 @@ MODEL_SPECS = [
         GEMINI_REASONING_LEVELS,
         emoji="🪶",
     ),
+    #: Not in the pickers. Flash is the bot's default model.
     ModelSpec(
-        GEMINI_FLASH_2_5, "Gemini 2.5 Flash", GEMINI_REASONING_LEVELS, emoji="🌩️"
+        GEMINI_FLASH_LATEST,
+        "Gemini Flash (Latest)",
+        GEMINI_REASONING_LEVELS,
+        hidden=True,
+        emoji="⚡",
     ),
-    ModelSpec(GEMINI_PRO_LATEST, "Gemini 3 Pro", GEMINI_REASONING_LEVELS, emoji="💎"),
-    ModelSpec(GEMINI_FLASH_3, "Gemini 3 Flash", GEMINI_REASONING_LEVELS, emoji="💥"),
     ModelSpec(
-        GEMINI_HYDROGEN, "Gemini 4 Hydrogen", GEMINI_4_EXTENDED_REASONING_LEVELS, emoji="🔥"
+        GEMINI_CARBON,
+        "Gemini 4 Carbon",
+        GEMINI_4_REASONING_LEVELS,
+        hidden=True,
+        emoji="🔬",
     ),
-    ModelSpec(
-        GEMINI_NEON, "Gemini 4 Neon", GEMINI_4_EXTENDED_REASONING_LEVELS, emoji="💡"
-    ),
-    ModelSpec(GEMINI_CARBON, "Gemini 4 Carbon", GEMINI_4_REASONING_LEVELS, emoji="🔬"),
-    # ModelSpec("gemini/gemini-2.5-pro", "Gemini 2.5 Pro", GEMINI_REASONING_LEVELS),
-    # ModelSpec("openrouter/google/gemini-2.5-pro", "Gemini 2.5 Pro (OpenRouter)", GEMINI_REASONING_LEVELS),
-    # ModelSpec("gemini/gemini-2.0-flash", "Gemini 2 Flash", GEMINI_REASONING_LEVELS),
-    # ModelSpec("gemini/gemini-2.0-flash-preview-image-generation", "Gemini 2 Flash Image"),
-    # ModelSpec("gemini/gemini-2.5-flash-image-preview", "Gemini 2.5 Flash Image"),
     ## OpenAI: one id per family, answered by the user's /openaiProvider.
     _gpt_spec(GPT_SOL, emoji="☀️"),
     _gpt_spec(GPT_ASTRA, emoji="✨"),
@@ -210,27 +215,10 @@ MODEL_SPECS = [
         hidden=True,
         emoji="🌞",
     ),
-    # ModelSpec("openrouter/openai/chatgpt-4o-latest", "ChatGPT 4o (OpenRouter)"),
-    ## Anthropic Claude
-    # ModelSpec("openrouter/anthropic/claude-sonnet-4.5", "Claude Sonnet 4.5 (OpenRouter)", OPENROUTER_REASONING_LEVELS),
-    # ModelSpec("openrouter/anthropic/claude-opus-4.5", "Claude Opus 4.5 (OpenRouter)", OPENROUTER_REASONING_LEVELS),
-    ## Grok
-    # ModelSpec("openrouter/x-ai/grok-4", "Grok 4 (OpenRouter)", OPENROUTER_REASONING_LEVELS),
-    ## Free models
-    # ModelSpec("openrouter/moonshotai/kimi-k2:free", "🎁 Kimi K2 (Free, OpenRouter)"),
-    # ModelSpec("openrouter/qwen/qwen3-coder:free", "🎁 Qwen3 Coder (Free, OpenRouter)"),
-    # ModelSpec("openrouter/z-ai/glm-4.5-air:free", "🎁 GLM-4.5 Air (Free, OpenRouter)"),
-    #: model name is too long for Telegram API's `data` field in callback buttons
-    # ModelSpec("openrouter/cognitivecomputations/dolphin-mistral-24b-venice-edition:free", "🎁 Venice Uncensored 24B (Free, OpenRouter)"),
     ## DeepSeek
-    ModelSpec("deepseek/deepseek-chat", "DeepSeek Chat", emoji="🐋"),
-    ModelSpec("deepseek/deepseek-reasoner", "DeepSeek Reasoner", emoji="🐳"),
+    ModelSpec(DEEPSEEK_FLASH, "DeepSeek Flash (Latest)", emoji="🐋"),
     ## Mistral
-    ModelSpec("mistral/mistral-medium-latest", "Mistral Medium (Latest)", emoji="🌬️"),
-    ModelSpec(
-        "mistral/magistral-medium-latest", "Magistral Medium (Latest)", emoji="🧙"
-    ),
-    ModelSpec("mistral/pixtral-large-latest", "Pixtral Large (Latest)", emoji="🖼️"),
+    ModelSpec(MISTRAL_LARGE_LATEST, "Mistral Large (Latest)", emoji="🌬️"),
     ## Codex (configurable access, ChatGPT OAuth)
     #: The backends of GPT Sol and Astra when the provider is Codex. Saved
     #: settings move to the neutral ids (`RETIRED_MODELS`).
@@ -271,6 +259,17 @@ RETIRED_MODELS: Dict[str, str] = {
     OPENAI_CODEX_SOL: GPT_SOL,
     OPENAI_CODEX_ASTRA: GPT_ASTRA,
     OPENAI_CODEX_LUNA: GPT_LUNA,
+    #: Shut down or succeeded, by their providers' docs on 2026-12-26.
+    "gemini/gemini-2.5-pro": GEMINI_HELIUM,
+    GEMINI_FLASH_2_5: GEMINI_FLASH_LITE_LATEST,
+    "gemini/gemini-2.0-flash": GEMINI_HELIUM,
+    "gemini/gemini-3-pro-preview": GEMINI_NEON,
+    "gemini/gemini-4-hydrogen": GEMINI_HELIUM,
+    "deepseek/deepseek-chat": DEEPSEEK_FLASH,
+    "deepseek/deepseek-reasoner": DEEPSEEK_FLASH,
+    "mistral/mistral-medium-latest": MISTRAL_LARGE_LATEST,
+    "mistral/magistral-medium-latest": MISTRAL_LARGE_LATEST,
+    "mistral/pixtral-large-latest": MISTRAL_LARGE_LATEST,
 }
 
 #: Pioneer has been retired. Saved model settings with any Pioneer model id
@@ -363,19 +362,15 @@ def model_emoji(model: Optional[str]) -> str:
 #: Written without the U+FE0F variation selector, as `topic_icon_emoji`
 #: compares them.
 TOPIC_ICON_STAND_INS = {
+    "🎈": "🎉",
     "🪶": "💡",
-    "🌩": "⛅",
-    "💥": "🔥",
     "🌞": "⭐",
     "☀": "⭐",
     "✨": "🔭",
     "🌙": "🔮",
     "🌕": "🔮",
     "🐋": "🐟",
-    "🐳": "🐟",
     "🌬": "💬",
-    "🧙": "🎩",
-    "🖼": "🎨",
     "🔷": "💻",
     "♊": "💎",
     "🔀": "🤖",

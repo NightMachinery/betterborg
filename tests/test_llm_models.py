@@ -67,6 +67,32 @@ class CodexModelTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Pioneer models have been retired"):
             llm_util.get_service_from_model("pioneer/custom-model")
 
+    def test_the_public_menu_is_short(self):
+        self.assertEqual(
+            list(llm_models.public_model_choices()),
+            [
+                "gemini/gemini-helium",
+                "gemini/gemini-4-neon",
+                GEMINI_FLASH_LITE_LATEST,
+                "openai/gpt-sol-latest",
+                "openai/gpt-astra-latest",
+                "deepseek/deepseek-flash",
+                "mistral/mistral-large-latest",
+            ],
+        )
+
+    def test_neon_thinks_high_by_default(self):
+        neon = llm_models.spec_for_model("gemini/gemini-4-neon")
+        self.assertEqual(neon.effective_default_reasoning(), "high")
+        helium = llm_models.spec_for_model("gemini/gemini-helium")
+        self.assertEqual(helium.effective_default_reasoning(), "medium")
+
+    def test_every_retired_model_moves_to_a_registered_one(self):
+        for old, new in llm_models.RETIRED_MODELS.items():
+            with self.subTest(model=old):
+                self.assertIn(new, llm_models.MODEL_SPECS_BY_ID)
+                self.assertNotIn(new, llm_models.RETIRED_MODELS)
+
     def test_sol_rejects_none_and_luna_takes_it(self):
         self.assertFalse(
             llm_models.spec_for_model(OPENAI_CODEX_SOL).supports_level_p("none")

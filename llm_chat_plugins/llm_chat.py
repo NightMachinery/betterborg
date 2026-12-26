@@ -172,9 +172,10 @@ from uniborg.constants import (
     DEFAULT_FILE_ONLY_LENGTH_THRESHOLD,
     GEMINI_FLASH_LATEST,
     GEMINI_FLASH_LITE_LATEST,
-    GEMINI_PRO_LATEST,
-    GEMINI_FLASH_2_5,
     GEMINI_FLASH_3,
+    GEMINI_HELIUM,
+    GEMINI_NEON,
+    DEEPSEEK_FLASH,
     GEMINI_CHAT_ROTATE_KEYS_P,
     ADMIN_ONLY_COMMAND_IGNORED,
     OR_OPENAI_SOL,
@@ -241,13 +242,10 @@ DEFAULT_MODEL = GEMINI_FLASH_LATEST  #: Do NOT change the default model unless e
 #: @hiddenDep Update `Quick Model Selection Shortcuts` in `/help` command to reflect changes here.
 PREFIX_MODEL_MAPPING = {
     (".fl", ".فل"): GEMINI_FLASH_LITE_LATEST,
-    (".f2", ".ف۲"): GEMINI_FLASH_2_5,
-    (".f3", ".ف۳"): GEMINI_FLASH_3,
-    (".f", ".ف"): GEMINI_FLASH_LATEST,
-    (".g3", ".ج۳"): GEMINI_PRO_LATEST,
-    (".g", ".ج"): "gemini/gemini-2.5-pro",
-    (".g2", ".ج۲"): "gemini/gemini-2.5-pro",
-    (".d", ".د"): "deepseek/deepseek-reasoner",
+    #: `.f` is the best Gemini model free API keys can use; `.g` is a paid one.
+    (".f", ".ف"): GEMINI_HELIUM,
+    (".g", ".ج"): GEMINI_NEON,
+    (".d", ".د"): DEEPSEEK_FLASH,
     #: GPT families answer on the user's /openaiProvider.
     (".cl", ".چل"): (GPT_SOL, "low"),
     (".cm", ".چم"): (GPT_SOL, "medium"),
@@ -796,6 +794,10 @@ def _model_display_name(model: str, *, include_restricted: bool = True) -> str:
             return ADMIN_MODEL_CHOICES[model]
         if model in CODEX_MODEL_CHOICES:
             return CODEX_MODEL_CHOICES[model]
+    #: Models kept out of the menus, such as the default one, still have names.
+    spec = llm_models.MODEL_SPECS_BY_ID.get(model)
+    if spec and (include_restricted or not (spec.admin_only or spec.codex_access)):
+        return llm_models.spec_for_model(model).display_name
     return model
 
 
@@ -7932,13 +7934,10 @@ You can attach **images, audio, video, and text files**. Sending multiple files 
 **Quick Model Selection Shortcuts**
 Start your messages with these shortcuts to use specific models:
 {codex_shortcuts_text}
-- `.f` → Gemini Flash (Latest)
-- `.f2` → Gemini 2.5 Flash
-- `.f3` → Gemini 3 Flash (preview)
+- `.f` → Gemini Helium (works with a free API key)
 - `.fl` → Gemini Flash Lite (Latest): Ultra-fast, efficient responses
-- `.g` / `.g2` → Gemini 2.5 Pro
-- `.g3` → Gemini 3 Pro (preview)
-- `.d` → DeepSeek Reasoner
+- `.g` → Gemini 4 Neon (needs a paid API key)
+- `.d` → DeepSeek Flash (Latest)
 
 **Quick Reasoning Effort Shortcuts**
 Set the effort for one message, without changing the model. Combine with a
@@ -15178,12 +15177,11 @@ async def _generate_response(req: GenerationRequest) -> GenerationResult:
                 # print("Disabled url_context due to conflict with google_search for gemini/gemini-2.0-flash")
             if (
                 not req.media_lookup_p
-                and model_in_use in [GEMINI_FLASH_3, GEMINI_FLASH_LATEST]
+                and model_in_use in (GEMINI_FLASH_3, GEMINI_FLASH_LATEST, GEMINI_HELIUM)
                 and "googleSearch" in tools_to_use
             ):
-                #: Gemini 3 models have no free Search Grounding tool call quota.
-                #:
-                #: Avoid tool quota 429s for this model.
+                #: These models answer on free keys, which have no Search
+                #: Grounding quota for them, and search is on by default.
                 tools_to_use.remove("googleSearch")
 
             api_kwargs["tools"] = [{t: {}} for t in tools_to_use]

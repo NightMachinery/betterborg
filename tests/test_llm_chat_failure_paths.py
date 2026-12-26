@@ -214,10 +214,8 @@ class AudioUrlMagicTests(unittest.TestCase):
 
     def test_the_url_prefixes_reach_the_answer(self):
         answer = AsyncMock()
-        self._run(answer, prefix_model=plugin.GEMINI_PRO_LATEST, prefix_effort="high")
-        self.assertEqual(
-            answer.await_args.kwargs["forced_model"], plugin.GEMINI_PRO_LATEST
-        )
+        self._run(answer, prefix_model=plugin.GEMINI_NEON, prefix_effort="high")
+        self.assertEqual(answer.await_args.kwargs["forced_model"], plugin.GEMINI_NEON)
         self.assertEqual(answer.await_args.kwargs["forced_effort"], "high")
 
     def test_a_model_that_hears_audio_is_kept(self):
@@ -228,7 +226,7 @@ class AudioUrlMagicTests(unittest.TestCase):
 
     def test_a_deaf_model_switches_to_the_fallback(self):
         answer = AsyncMock()
-        self._run(answer, model="deepseek/deepseek-reasoner")
+        self._run(answer, model=plugin.DEEPSEEK_FLASH)
         self.assertEqual(
             answer.await_args.kwargs["forced_model"], plugin.AUDIO_URL_FALLBACK_MODEL
         )
@@ -236,9 +234,9 @@ class AudioUrlMagicTests(unittest.TestCase):
 
     def test_a_deaf_prefix_model_is_kept(self):
         answer = AsyncMock()
-        self._run(answer, prefix_model="deepseek/deepseek-reasoner")
+        self._run(answer, prefix_model=plugin.DEEPSEEK_FLASH)
         self.assertEqual(
-            answer.await_args.kwargs["forced_model"], "deepseek/deepseek-reasoner"
+            answer.await_args.kwargs["forced_model"], plugin.DEEPSEEK_FLASH
         )
         self.assertEqual(answer.await_args.kwargs["notes"], [])
 
