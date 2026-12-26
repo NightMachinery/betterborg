@@ -84,15 +84,20 @@ def truncate_utf8(text: str, max_bytes: int, *, suffix: str = "…") -> str:
 _TABLE_RULE_RE = re.compile(r"\|[\s|:-]*")
 _CELL_BORDER_RE = re.compile(r"(?<!\\)\|")
 _HEADING_RE = re.compile(r"#{1,6}\s+(.+?)\s*#*")
+#: Code, kept as it is, or `*italic*`, never part of `**bold**`.
+_ITALIC_RE = re.compile(
+    r"(?P<code>`[^`]*`)|(?<![*\w\\])\*(?![*\s])(?P<text>[^*\n]+?)(?<!\s)\*(?![*\w])"
+)
 
 
 def classic_markdown(text: str) -> str:
     """GitHub Markdown TEXT, made readable for classic Telegram Markdown.
 
     A table row becomes its cells with ` · ` between them, a table's rule and
-    empty rows go, and a heading becomes bold. Only rows that start with a pipe
-    count, so a table still being written converts too. Code blocks stay as they
-    are, and converting twice changes nothing more.
+    empty rows go, a heading becomes bold, and `*italic*` gets the underscores
+    that Telegram wants. Only rows that start with a pipe count, so a table still
+    being written converts too. Code stays as it is, and converting twice changes
+    nothing more.
     """
     lines = []
     fenced = False
@@ -100,16 +105,19 @@ def classic_markdown(text: str) -> str:
         content = line.strip()
         if content.startswith("```"):
             fenced = not fenced
-        elif fenced:
-            pass
-        elif content.startswith("|"):
+            lines.append(line)
+            continue
+        if fenced:
+            lines.append(line)
+            continue
+        if content.startswith("|"):
             if _TABLE_RULE_RE.fullmatch(content):
                 continue
             cells = (cell.strip() for cell in _CELL_BORDER_RE.split(content))
             line = " · ".join(filter(None, cells)).replace("\\|", "|")
         elif heading := _HEADING_RE.fullmatch(content):
             line = f"**{heading[1].replace('**', '')}**"
-        lines.append(line)
+        lines.append(_ITALIC_RE.sub(lambda m: m["code"] or f"__{m['text']}__", line))
     return "\n".join(lines)
 
 

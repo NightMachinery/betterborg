@@ -182,6 +182,21 @@ def test_the_classic_form_keeps_code_and_escaped_pipes():
     )
 
 
+@pytest.mark.parametrize(
+    "text, classic",
+    [
+        ("*Haus* [haʊ̯s] and *das Kind*.", "__Haus__ [haʊ̯s] and __das Kind__."),
+        ("- *der* or **die**", "- __der__ or **die**"),
+        ("* one\n* two", "* one\n* two"),
+        ("2 * 3 * 4 and a*b*c", "2 * 3 * 4 and a*b*c"),
+        ("`*raw*` *Haus", "`*raw*` *Haus"),
+    ],
+)
+def test_the_classic_form_shows_italics(text, classic):
+    assert tg_format.classic_markdown(text) == classic
+    assert tg_format.classic_markdown(classic) == classic
+
+
 class _Response:
     def __init__(self):
         self.id, self.chat_id, self.text = id(self), 2, ""
