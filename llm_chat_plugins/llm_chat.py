@@ -630,6 +630,24 @@ COMPACT_PROMPTS = _register_prompt_family(
 )
 PROMPT_REPLACEMENTS.update(COMPACT_PROMPTS)
 ##
+#: Shortcut to the language it teaches. `.tl`, `.th`, `.tm`, `.tn` and `.tx` are
+#: effort prefixes, and `.as`, `.ch`, `.cl`, `.cm` and `.cr` are model prefixes.
+LESSON_LANGUAGES = {".de": "German"}
+
+
+def _lesson_prompt(language: str) -> str:
+    return prompts.read("magic/language-lesson").replace("{language}", language)
+
+
+for _shortcut, _language in LESSON_LANGUAGES.items():
+    PROMPT_REPLACEMENTS[
+        re.compile(rf"^{re.escape(_shortcut)}{COMMON_PATTERN_SUFFIX}", re.IGNORECASE)
+    ] = partial(_lesson_prompt, _language)
+    _register_manual_prompt(
+        _shortcut,
+        f"{_language} lesson: corrections, IPA and the meaning of every word",
+    )
+##
 
 # Register manual prompts for help generation
 _register_manual_prompt(".ocr", "OCR images and combine text into clean document")
@@ -8041,6 +8059,7 @@ async def help_magics_handler(event):
     help_text += "• `.suma` + audio → Comprehensive summarization\n"
     help_text += "• `.teach` + topic → Socratic learning session\n"
     help_text += "• `.res` + question → Deep research analysis\n"
+    help_text += "• `.de` + a sentence, a question or nothing → German lesson\n"
 
     await util.reply_in_chunks(
         event, help_text, prefix=BOT_META_INFO_PREFIX, parse_mode="md"

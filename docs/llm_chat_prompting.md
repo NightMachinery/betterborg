@@ -24,6 +24,21 @@ reply if editing the placeholder rejects the artwork. Classic Markdown
 shows the scores as linked bullets.
 See [Telegram rich messages](https://core.telegram.org/bots/api#rich-messages).
 
+## Language lessons
+
+`.de` starts a German lesson: `.de Ich gehe nach Hause`, `.de How do I order a
+coffee?`, or `.de` alone. The bot corrects the learner's sentences and answers in
+simple German. Each German sentence comes with its IPA, a translation and the
+meaning of every word.
+
+The shortcut expands to `prompts/magic/language-lesson.md` in the user's message,
+as `.teach` does. The lesson therefore stays on for later messages without `.de`
+for as long as that message is in the context: the same topic, or the same reply
+chain. Every `.de` the user types expands again, on purpose. A model shortcut
+comes first: `.f .de Guten Morgen`.
+
+Another language is one more line in `LESSON_LANGUAGES` in `llm_chat.py`.
+
 ## Rich messages in history
 
 Chat reconstructs Markdown from Telegram's rich blocks in model history,
