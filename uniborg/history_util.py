@@ -42,6 +42,10 @@ GEMINI_FILE_CACHE_DURATION = 47 * 3600  # 47 hours, just under the 48h expiry
 # caching for that (key, model) pair permanently 429s. Once detected we stop caching for
 # it; the TTL is a re-probe window in case the key is later upgraded to a paid tier.
 GEMINI_CACHE_DISABLED_DURATION = 30 * 24 * 3600  # 30 days
+#: How long Google Search is left out for a key and model that were refused it.
+#: Short, because the refusal is the same for a free key, which has no search
+#: quota, and a paid one at its daily cap, and asking again costs 0.1 s.
+GEMINI_SEARCH_DISABLED_DURATION = 3600
 REACTION_HISTORY_CACHE_VERBOSITY_MODE = os.environ.get(
     "REACTION_HISTORY_CACHE_VERBOSITY_MODE", "silent"
 )
@@ -1150,6 +1154,27 @@ async def disable_gemini_caching(api_key: str, model: str) -> bool:
     key = redis_util.gemini_cache_disabled_key(_gemini_api_key_hash(api_key), model)
     return await redis_util.set_with_expiry(
         key, "1", expire_seconds=GEMINI_CACHE_DISABLED_DURATION
+    )
+
+
+async def is_gemini_search_disabled(api_key: str, model: str) -> bool:
+    """Whether Google Search was lately refused to this (api key, model) pair.
+
+    False without Redis, so search is tried and a refusal costs one request.
+    """
+    if not api_key or not model:
+        return False
+    key = redis_util.gemini_search_disabled_key(_gemini_api_key_hash(api_key), model)
+    return await redis_util.get_and_renew(key, renew=False) is not None
+
+
+async def disable_gemini_search(api_key: str, model: str) -> bool:
+    """Leave Google Search out for this (api key, model) pair for a while."""
+    if not api_key or not model:
+        return False
+    key = redis_util.gemini_search_disabled_key(_gemini_api_key_hash(api_key), model)
+    return await redis_util.set_with_expiry(
+        key, "1", expire_seconds=GEMINI_SEARCH_DISABLED_DURATION
     )
 
 

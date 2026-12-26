@@ -172,7 +172,6 @@ from uniborg.constants import (
     DEFAULT_FILE_ONLY_LENGTH_THRESHOLD,
     GEMINI_FLASH_LATEST,
     GEMINI_FLASH_LITE_LATEST,
-    GEMINI_FLASH_3,
     GEMINI_HELIUM,
     GEMINI_NEON,
     DEEPSEEK_FLASH,
@@ -4940,6 +4939,25 @@ def is_cache_storage_quota_error(exception) -> bool:
     """
     text = str(getattr(exception, "original_exception", "")) or str(exception)
     return "CachedContentStorageTokens" in text
+
+
+def may_be_search_refusal(exception) -> bool:
+    """Whether a Gemini request may succeed without its Google Search tool.
+
+    Any 429 may: when search has no quota, Google's 429 does not say so.
+    """
+    text = str(getattr(exception, "original_exception", None) or exception)
+    return isinstance(exception, llm_util.RateLimitException) or bool(
+        re.search(r"grounding|google_?search", text, re.IGNORECASE)
+    )
+
+
+def _drop_tool(api_kwargs: dict, name: str) -> None:
+    tools = [tool for tool in api_kwargs.get("tools", ()) if name not in tool]
+    if tools:
+        api_kwargs["tools"] = tools
+    else:
+        api_kwargs.pop("tools", None)
 
 
 def is_image_generation_model(model: str) -> bool:
@@ -15090,6 +15108,8 @@ async def _generate_response(req: GenerationRequest) -> GenerationResult:
     # Free-tier keys have a per-model cached-content storage limit of 0; once we've seen
     # that 429 for this (key, model) we skip caching pre-emptively to avoid recurring errors.
     caching_applied_p = False
+    #: Whether the request has a Google Search tool it can do without.
+    optional_search_p = False
     vertex_p = req.gemini_provider == gemini_providers.VERTEX
     if is_native_gemini(model_in_use):
         #: Vertex AI Express keys cannot create cached contents.
@@ -15176,15 +15196,20 @@ async def _generate_response(req: GenerationRequest) -> GenerationResult:
                 tools_to_use.remove("urlContext")
                 # print("Disabled url_context due to conflict with google_search for gemini/gemini-2.0-flash")
             if (
-                not req.media_lookup_p
-                and model_in_use in (GEMINI_FLASH_3, GEMINI_FLASH_LATEST, GEMINI_HELIUM)
-                and "googleSearch" in tools_to_use
+                "googleSearch" in tools_to_use
+                and not req.media_lookup_p
+                and is_native_gemini(model_in_use)
             ):
-                #: These models answer on free keys, which have no Search
-                #: Grounding quota for them, and search is on by default.
-                tools_to_use.remove("googleSearch")
+                #: Search is on by default, but free keys have no quota for it.
+                #: Nothing tells a free key from a paid one in advance, so a
+                #: refusal is remembered (below).
+                if await history_util.is_gemini_search_disabled(api_key, model_in_use):
+                    tools_to_use.remove("googleSearch")
+                else:
+                    optional_search_p = True
 
-            api_kwargs["tools"] = [{t: {}} for t in tools_to_use]
+            if tools_to_use:
+                api_kwargs["tools"] = [{t: {}} for t in tools_to_use]
             # ic(api_kwargs["tools"])
 
         # Add modalities for image generation models
@@ -15440,30 +15465,41 @@ async def _generate_response(req: GenerationRequest) -> GenerationResult:
                 **no_response_retry,
             )
 
-        try:
-            llm_response = await _run_llm_call()
-        except llm_util.RateLimitException as e:
-            # Free-tier cached-content storage limit: caching can't work for this
-            # (key, model), but the request itself can. Disable caching for it and
-            # silently retry once without cache_control so the user still gets a reply.
-            if not (caching_applied_p and is_cache_storage_quota_error(e)):
+        search_refused_p = False
+        while True:
+            try:
+                llm_response = await _run_llm_call()
+                break
+            except Exception as e:
+                if (
+                    caching_applied_p
+                    and isinstance(e, llm_util.RateLimitException)
+                    and is_cache_storage_quota_error(e)
+                ):
+                    # Free-tier cached-content storage limit: caching can't work for
+                    # this (key, model), but the request itself can. Disable caching
+                    # for it and silently retry so the user still gets a reply.
+                    print(
+                        f"Gemini cache storage quota hit for model {model_in_use}; "
+                        "disabling context caching for this key/model and retrying."
+                    )
+                    await history_util.disable_gemini_caching(api_key, model_in_use)
+                    _strip_cache_control(messages)
+                    caching_applied_p = False
+                    continue
+                if optional_search_p and may_be_search_refusal(e):
+                    print(f"Retrying {model_in_use} without Google Search.")
+                    search_refused_p = True
+                    optional_search_p = False
+                    _drop_tool(api_kwargs, "googleSearch")
+                    continue
                 failure = key_sharing.classify_key_failure(e)
                 if failure is not None and req.next_key_p:
                     raise _CredentialFailed(failure) from e
                 raise
-            print(
-                f"Gemini cache storage quota hit for model {model_in_use}; "
-                "disabling context caching for this key/model and retrying."
-            )
-            await history_util.disable_gemini_caching(api_key, model_in_use)
-            _strip_cache_control(messages)
-            caching_applied_p = False
-            llm_response = await _run_llm_call()
-        except Exception as e:
-            failure = key_sharing.classify_key_failure(e)
-            if failure is not None and req.next_key_p:
-                raise _CredentialFailed(failure) from e
-            raise
+        if search_refused_p:
+            #: Remembered only now: had the retry failed too, search was not why.
+            await history_util.disable_gemini_search(api_key, model_in_use)
 
         response_text = llm_response.text
         finish_reason = llm_response.finish_reason

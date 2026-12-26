@@ -28,9 +28,16 @@ From [Google's pricing page](https://ai.google.dev/gemini-api/docs/pricing),
 read on 2026-12-26: Helium, the Flash models and Flash Lite are free of charge
 on a free key. Neon, Carbon and 3.1 Pro are not available there. On the free
 tier Google uses the content to improve its products, and there is no Google
-Search quota for the Gemini 3 and newer models. Search is on by default in
-this bot, so it is left out of requests to Helium and Flash (Latest), which
-would otherwise fail on a free key.
+Search quota for the Gemini 3 and newer models. A paid key gets 5,000 searches
+a month free, then pays $14 per 1,000.
+
+Search is on by default in this bot. Nothing tells a free key from a paid one
+in advance, so the bot sends the request with search. If Google refuses it, the
+bot sends it again without search, and leaves search out for that key and model
+for an hour (`GEMINI_SEARCH_DISABLED_DURATION`). A free key's refusal, tested on
+2026-12-26, is a 429 that names no quota and takes about 0.1 s, so any 429 is
+retried this way. If the second request fails too, its error is the one shown,
+and nothing is remembered.
 
 ## Retired models
 

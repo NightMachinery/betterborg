@@ -122,8 +122,28 @@ class RoutingTests(unittest.TestCase):
         )
 
 
+#: What Google answers when a key has no Google Search quota. It names no quota.
+SEARCH_REFUSAL = plugin.llm_util.RateLimitException(
+    "API rate limit exceeded.",
+    original_exception=Exception("429 You exceeded your current quota"),
+)
+
+
 class RequestShapeTests(unittest.TestCase):
-    def _api_kwargs(self, provider, *, model=FLASH, tools=(), effort=None):
+    def _generate(
+        self,
+        provider,
+        *,
+        model=FLASH,
+        tools=(),
+        effort=None,
+        answers=(None,),
+        search_disabled_p=False,
+    ):
+        """Run one request. `answers` holds each attempt's error, or None.
+
+        Returns the request bodies sent and the mock that remembers a refusal.
+        """
         event = guest_util.GuestEvent(_query(f"{BOT_USERNAME} hi"))
         request = plugin.GenerationRequest(
             event=event,
@@ -139,10 +159,25 @@ class RequestShapeTests(unittest.TestCase):
             surface=plugin.GenerationSurface.GUEST,
             gemini_provider=provider,
         )
-        call = AsyncMock(
-            return_value=plugin.LLMResponse(text="ok", finish_reason="stop")
-        )
+        sent = []
+
+        async def call(event, response_message, api_kwargs, *args, **kwargs):
+            sent.append(dict(api_kwargs))
+            error = answers[len(sent) - 1]
+            if error is not None:
+                raise error
+            return plugin.LLMResponse(text="ok", finish_reason="stop")
+
+        remember = AsyncMock()
         with ExitStack() as stack:
+            for name, mock in (
+                (
+                    "is_gemini_search_disabled",
+                    AsyncMock(return_value=search_disabled_p),
+                ),
+                ("disable_gemini_search", remember),
+            ):
+                stack.enter_context(patch.object(plugin.history_util, name, mock))
             stack.enter_context(patch.object(plugin, "_call_llm_with_retry", call))
             stack.enter_context(patch.object(plugin, "ACTIVE_LLM_TASKS", {}))
             stack.enter_context(
@@ -157,8 +192,17 @@ class RequestShapeTests(unittest.TestCase):
                     plugin.llm_util, "create_litellm_proxy_client", return_value=None
                 )
             )
-            asyncio.run(plugin._generate_response(request))
-        return call.await_args.args[2]
+            error = None
+            try:
+                asyncio.run(plugin._generate_response(request))
+            except plugin.llm_util.RateLimitException as e:
+                error = e
+        self.assertEqual(len(sent), len(answers))
+        self.assertIs(error, answers[-1])
+        return sent, remember
+
+    def _api_kwargs(self, provider, **options):
+        return self._generate(provider, **options)[0][-1]
 
     def test_vertex_requests_go_to_vertex_without_explicit_caching(self):
         kwargs = self._api_kwargs(VERTEX)
@@ -184,12 +228,43 @@ class RequestShapeTests(unittest.TestCase):
         self.assertEqual(kwargs["reasoning_effort"], "high")
         self.assertNotIn("thinkingConfig", kwargs)
 
-    def test_helium_drops_search_so_that_free_keys_work(self):
-        tools = ("googleSearch", "urlContext")
-        kwargs = self._api_kwargs(AI_STUDIO, model=plugin.GEMINI_HELIUM, tools=tools)
-        self.assertEqual(kwargs["tools"], [{"urlContext": {}}])
-        kwargs = self._api_kwargs(AI_STUDIO, model=plugin.GEMINI_NEON, tools=tools)
-        self.assertEqual(kwargs["tools"], [{"googleSearch": {}}, {"urlContext": {}}])
+    TOOLS = ("googleSearch", "urlContext")
+
+    def _search(self, **options):
+        sent, remember = self._generate(
+            AI_STUDIO, model=plugin.GEMINI_HELIUM, **{"tools": self.TOOLS, **options}
+        )
+        return [body.get("tools") for body in sent], remember
+
+    def test_search_is_sent_to_the_default_model(self):
+        self.assertEqual(plugin.DEFAULT_MODEL, plugin.GEMINI_HELIUM)
+        tools, remember = self._search()
+        self.assertEqual(tools, [[{"googleSearch": {}}, {"urlContext": {}}]])
+        remember.assert_not_awaited()
+
+    def test_a_refused_search_is_retried_without_it_and_remembered(self):
+        tools, remember = self._search(answers=(SEARCH_REFUSAL, None))
+        self.assertIn({"googleSearch": {}}, tools[0])
+        self.assertEqual(tools[1], [{"urlContext": {}}])
+        remember.assert_awaited_once_with("k", plugin.GEMINI_HELIUM)
+
+    def test_search_as_the_only_tool_leaves_no_tools_field(self):
+        tools, _ = self._search(tools=("googleSearch",), answers=(SEARCH_REFUSAL, None))
+        self.assertEqual(tools, [[{"googleSearch": {}}], None])
+        tools, _ = self._search(tools=("googleSearch",), search_disabled_p=True)
+        self.assertEqual(tools, [None])
+
+    def test_a_remembered_refusal_leaves_search_out_at_once(self):
+        tools, remember = self._search(search_disabled_p=True)
+        self.assertEqual(tools, [[{"urlContext": {}}]])
+        remember.assert_not_awaited()
+
+    def test_a_limit_that_is_not_about_search_is_raised_and_not_remembered(self):
+        limit = plugin.llm_util.RateLimitException("API rate limit exceeded.")
+        _, remember = self._search(answers=(SEARCH_REFUSAL, limit))
+        remember.assert_not_awaited()
+        #: Without search there is nothing to retry.
+        self._search(tools=("urlContext",), answers=(limit,))
 
     def test_ai_studio_requests_are_unchanged(self):
         kwargs = self._api_kwargs(AI_STUDIO)

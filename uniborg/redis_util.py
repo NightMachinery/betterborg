@@ -193,6 +193,11 @@ def model_unavailable_key(key_hash: str, model: str) -> str:
     return f"borg:model_unavailable:{key_hash}:{model}"
 
 
+def gemini_search_disabled_key(key_hash: str, model: str) -> str:
+    """Redis key marking that Google Search is refused to a (api key, model) pair."""
+    return f"borg:gemini:nosearch:{key_hash}:{model}"
+
+
 def gemini_cache_disabled_key(key_hash: str, model: str) -> str:
     """Redis key marking that context caching is disabled for a (api key, model) pair.
 
