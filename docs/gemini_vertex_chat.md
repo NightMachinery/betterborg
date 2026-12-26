@@ -43,8 +43,7 @@ use Google's implicit context caching on both API providers.
   Any other Gemini model is refused with a message naming the Vertex models,
   rather than silently falling back to AI Studio, and `/geminiProvider` warns
   when it is the user's model.
-- **The `-latest` aliases** (including the bot's default model) are not served by
-  Vertex either. Instead, the bot sends Flash (Latest) and Flash Lite (Latest)
+- **The `-latest` aliases** are not served by Vertex either. Instead, the bot sends Flash (Latest) and Flash Lite (Latest)
   as the newest Flash and Flash Lite that Vertex serves, kept in
   `gemini_providers.VERTEX_LATEST_IDS`. See "Following new Flash releases"
   below. The STT bot sends them the same way.

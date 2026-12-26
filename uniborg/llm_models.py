@@ -188,7 +188,7 @@ MODEL_SPECS = [
         GEMINI_REASONING_LEVELS,
         emoji="🪶",
     ),
-    #: Not in the pickers. Flash is the bot's default model.
+    #: Not in the pickers. Flash still names the Vertex stand-in for the alias.
     ModelSpec(
         GEMINI_FLASH_LATEST,
         "Gemini Flash (Latest)",
@@ -260,6 +260,8 @@ RETIRED_MODELS: Dict[str, str] = {
     OPENAI_CODEX_ASTRA: GPT_ASTRA,
     OPENAI_CODEX_LUNA: GPT_LUNA,
     #: Shut down or succeeded, by their providers' docs on 2026-12-26.
+    #: Still served, but Google's Flash line ended at 3.8; Helium succeeds it.
+    GEMINI_FLASH_LATEST: GEMINI_HELIUM,
     "gemini/gemini-2.5-pro": GEMINI_HELIUM,
     GEMINI_FLASH_2_5: GEMINI_FLASH_LITE_LATEST,
     "gemini/gemini-2.0-flash": GEMINI_HELIUM,
@@ -274,7 +276,7 @@ RETIRED_MODELS: Dict[str, str] = {
 
 #: Pioneer has been retired. Saved model settings with any Pioneer model id
 #: fall back to the default Gemini model when loaded.
-RETIRED_MODEL_PREFIXES: Dict[str, str] = {"pioneer/": GEMINI_FLASH_LATEST}
+RETIRED_MODEL_PREFIXES: Dict[str, str] = {"pioneer/": GEMINI_HELIUM}
 
 
 def is_retired_model(model: Optional[str]) -> bool:

@@ -741,6 +741,10 @@ async def generate_images(user_id, prompt, *, number=1, aspect_ratio="1:1"):
     return images
 
 
+#: What to use when Google's agent does not list a model, newest first.
+MODEL_STAND_INS = {"gemini-helium": ("gemini-4-hydrogen", "gemini-3.8-flash")}
+
+
 def select_model(session, model, effort=None):
     """Match the selected Gemini model against the signed-in agent's catalogue."""
     bare = model.removeprefix("gemini/")
@@ -752,12 +756,13 @@ def select_model(session, model, effort=None):
             bare = "gemini-3.8-flash" if family == "flash" else bare
     options = (session.get("models") or {}).get("availableModels", [])
     ids = [option["modelId"] for option in options]
-    if effort and f"{bare}-{effort}" in ids:
-        return f"{bare}-{effort}"
-    if bare in ids:
-        return bare
-    if f"{bare}-high" in ids:
-        return f"{bare}-high"
+    for name in (bare, *MODEL_STAND_INS.get(bare, ())):
+        if effort and f"{name}-{effort}" in ids:
+            return f"{name}-{effort}"
+        if name in ids:
+            return name
+        if f"{name}-high" in ids:
+            return f"{name}-high"
     raise AntigravityError(
         f"{bare} is unavailable on this Google account. Choose another model with /setModel."
     )

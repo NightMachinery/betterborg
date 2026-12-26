@@ -7,7 +7,7 @@ short on purpose: any other model still works as a custom model id.
 ## The menu
 
 - **Gemini Helium**, `gemini-helium`, shortcut `.f`: Google's fast general
-  model, and the best one a free API key can use.
+  model, and the best one a free API key can use. It is the bot's default model.
 - **Gemini 4 Neon**, `gemini-4-neon`, shortcut `.g`: stronger, and needs a paid
   API key. Its default effort is high; the other models' is medium.
 - **Gemini Flash Lite (Latest)**, shortcut `.fl`: Google's alias for its cheapest line.
@@ -18,8 +18,9 @@ short on purpose: any other model still works as a custom model id.
 - **Mistral Large (Latest)**, `mistral-large-latest`.
 - **Luna Reserve**, for users with Codex access.
 
-Two models are registered but kept out of the menu (`hidden`): Gemini Flash
-(Latest), which is the bot's default model, and Gemini 4 Carbon.
+Two models are registered but kept out of the menu (`hidden`): Gemini 4 Carbon,
+and Gemini Flash (Latest), which image requests on Google's agent and the STT
+bot still use.
 
 ## Free Gemini API keys
 
@@ -38,6 +39,8 @@ saved settings load with the replacement. Moved on 2026-12-26:
 
 - Gemini 2.5 Pro, 2.0 Flash and 4 Hydrogen to Helium. Google names Helium
   Hydrogen's successor.
+- Gemini Flash (Latest) to Helium. Google still serves the alias, but its
+  newest Flash is 3.8, which Google calls previous-generation.
 - Gemini 2.5 Flash to Flash Lite (Latest), as Google itself now routes it.
 - Gemini 3 Pro, which Google shut down, to Neon.
 - DeepSeek Chat and Reasoner, whose ids DeepSeek retired, to DeepSeek Flash.

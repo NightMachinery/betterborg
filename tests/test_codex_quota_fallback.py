@@ -13,7 +13,7 @@ from uniborg.constants import (
     GPT_ASTRA,
     GPT_LUNA,
     GPT_SOL,
-    GEMINI_FLASH_LATEST,
+    GEMINI_HELIUM,
     OPENAI_CODEX_ASTRA,
     OPENAI_CODEX_SOL,
     OPENAI_CODEX_LUNA_RESERVE,
@@ -44,7 +44,7 @@ def _prefs(**overrides):
     return plugin.UserPrefs(**overrides)
 
 
-def _armed_prefs(model=GEMINI_FLASH_LATEST, until=LATER):
+def _armed_prefs(model=GEMINI_HELIUM, until=LATER):
     return _prefs(
         model=OPENAI_CODEX_SOL,
         codex_quota_fallback_model=model,
@@ -59,7 +59,7 @@ class QuotaFallbackStorageTests(unittest.TestCase):
         prefs = _armed_prefs()
         dumped = prefs.model_dump(exclude_defaults=True)
         restored = plugin.UserPrefs.model_validate(json.loads(json.dumps(dumped)))
-        self.assertEqual(restored.codex_quota_fallback_model, GEMINI_FLASH_LATEST)
+        self.assertEqual(restored.codex_quota_fallback_model, GEMINI_HELIUM)
         self.assertEqual(restored.codex_quota_fallback_until, int(LATER.timestamp()))
 
     def test_unset_fields_are_absent_from_the_dump(self):
@@ -115,14 +115,14 @@ class RetiredModelSettingsTests(unittest.TestCase):
                 self.assertEqual(prefs.thinking_by_model, {GPT_SOL: "low"})
 
     def test_current_settings_are_untouched(self):
-        data = {"model": GEMINI_FLASH_LATEST, "title_model": "auto"}
+        data = {"model": GEMINI_HELIUM, "title_model": "auto"}
 
         prefs = plugin.UserPrefs.model_validate(data)
 
         self.assertEqual(
-            (prefs.model, prefs.title_model), (GEMINI_FLASH_LATEST, "auto")
+            (prefs.model, prefs.title_model), (GEMINI_HELIUM, "auto")
         )
-        self.assertEqual(data, {"model": GEMINI_FLASH_LATEST, "title_model": "auto"})
+        self.assertEqual(data, {"model": GEMINI_HELIUM, "title_model": "auto"})
 
 
 class QuotaFallbackAccessorTests(unittest.TestCase):
@@ -136,7 +136,7 @@ class QuotaFallbackAccessorTests(unittest.TestCase):
     def test_active_record_is_returned(self):
         record, save = self.read(_armed_prefs())
         self.assertIsNotNone(record)
-        self.assertEqual(record.model, GEMINI_FLASH_LATEST)
+        self.assertEqual(record.model, GEMINI_HELIUM)
         self.assertEqual(record.until, LATER)
         save.assert_not_called()
 
@@ -203,7 +203,7 @@ class RequestModelTests(unittest.TestCase):
         prefs = _armed_prefs()
         prefs.openai_provider = "codex"
         resolved = self.resolve(prefs)
-        self.assertEqual(resolved.model, GEMINI_FLASH_LATEST)
+        self.assertEqual(resolved.model, GEMINI_HELIUM)
         self.assertEqual(resolved.service, "gemini")
         self.assertEqual(resolved.quota_fallback_from, OPENAI_CODEX_SOL)
         self.assertEqual(resolved.selected_model, GPT_SOL)
@@ -219,7 +219,7 @@ class RequestModelTests(unittest.TestCase):
 
     def test_chat_level_codex_model_is_redirected(self):
         prefs = _armed_prefs(model=OR_OPENAI_SOL)
-        prefs.model = GEMINI_FLASH_LATEST
+        prefs.model = GEMINI_HELIUM
         resolved = self.resolve(prefs, chat_model=OPENAI_CODEX_ASTRA)
         self.assertEqual(resolved.model, OR_OPENAI_SOL)
         self.assertEqual(resolved.service, "openrouter")
@@ -241,9 +241,9 @@ class RequestModelTests(unittest.TestCase):
 
     def test_non_codex_default_is_left_alone(self):
         prefs = _armed_prefs()
-        prefs.model = GEMINI_FLASH_LATEST
+        prefs.model = GEMINI_HELIUM
         resolved = self.resolve(prefs)
-        self.assertEqual(resolved.model, GEMINI_FLASH_LATEST)
+        self.assertEqual(resolved.model, GEMINI_HELIUM)
         self.assertIsNone(resolved.quota_fallback_from)
 
     def test_expired_fallback_leaves_the_saved_codex_model_in_place(self):
@@ -259,8 +259,8 @@ class ExplicitChoiceClearsFallbackTests(unittest.TestCase):
         with patch.object(plugin.user_manager, "set_model") as set_model, patch.object(
             plugin.user_manager, "clear_codex_quota_fallback"
         ) as clear:
-            plugin._apply_personal_model_choice(1, GEMINI_FLASH_LATEST)
-        set_model.assert_called_once_with(1, GEMINI_FLASH_LATEST)
+            plugin._apply_personal_model_choice(1, GEMINI_HELIUM)
+        set_model.assert_called_once_with(1, GEMINI_HELIUM)
         clear.assert_called_once_with(1)
 
     def test_chat_choice_clears_the_actors_fallback(self):
@@ -426,16 +426,16 @@ class QuotaPanelTests(unittest.TestCase):
         for label in _labels(offers.buttons):
             self.assertNotIn("🔁", label)
 
-        fallback = plugin.CodexQuotaFallback(model=GEMINI_FLASH_LATEST, until=LATER)
+        fallback = plugin.CodexQuotaFallback(model=GEMINI_HELIUM, until=LATER)
         labels = _labels(self.panel(fallback=fallback).buttons)
         active = [label for label in labels if "🔁" in label]
         self.assertEqual(len(active), 1)
-        self.assertIn(plugin._model_display_name(GEMINI_FLASH_LATEST), active[0])
+        self.assertIn(plugin._model_display_name(GEMINI_HELIUM), active[0])
 
     def test_the_active_stand_in_keeps_a_button_rather_than_vanishing(self):
         #: It used to be dropped from the offers, which left the rule in force
         #: visible nowhere among the switches.
-        fallback = plugin.CodexQuotaFallback(model=GEMINI_FLASH_LATEST, until=LATER)
+        fallback = plugin.CodexQuotaFallback(model=GEMINI_HELIUM, until=LATER)
         buttons = [b for row in self.panel(fallback=fallback).buttons for b in row]
         self.assertIn("cq:a:123", [tg_compat.button_data_text(b) for b in buttons])
 
@@ -459,7 +459,7 @@ class QuotaPanelTests(unittest.TestCase):
                 self.assertNotIn("Luna Reserve —", panel.text)
 
     def test_active_fallback_offers_an_undo(self):
-        fallback = plugin.CodexQuotaFallback(model=GEMINI_FLASH_LATEST, until=LATER)
+        fallback = plugin.CodexQuotaFallback(model=GEMINI_HELIUM, until=LATER)
         panel = self.panel(fallback=fallback)
         flat = [button for row in panel.buttons for button in row]
         self.assertIn("Switch back", tg_compat.button_text(flat[0]))
@@ -480,7 +480,7 @@ class QuotaPanelTests(unittest.TestCase):
         self.assertIn("uses the allowance", line)
 
     def test_a_non_codex_model_is_told_the_allowances_do_not_apply(self):
-        line = self.model_line(GEMINI_FLASH_LATEST)
+        line = self.model_line(GEMINI_HELIUM)
         self.assertIn("not Codex", line)
         self.assertIn("none of this affects it", line)
 
@@ -490,19 +490,19 @@ class QuotaPanelTests(unittest.TestCase):
         self.assertNotIn("not Codex", line)
 
     def test_a_stand_in_names_both_the_saved_model_and_the_replacement(self):
-        line = self.model_line(OPENAI_CODEX_SOL, stand_in=GEMINI_FLASH_LATEST)
+        line = self.model_line(OPENAI_CODEX_SOL, stand_in=GEMINI_HELIUM)
         self.assertIn("temporarily switched to", line)
-        self.assertIn(plugin._model_display_name(GEMINI_FLASH_LATEST), line)
+        self.assertIn(plugin._model_display_name(GEMINI_HELIUM), line)
 
     def test_a_stand_in_over_a_non_codex_model_says_it_is_not_redirecting(self):
         #: Armed, then the saved model changed away from Codex: the stand-in is
         #: still armed but redirects nothing, and the panel has to say so.
-        line = self.model_line(GEMINI_FLASH_LATEST, stand_in=OR_OPENAI_SOL)
+        line = self.model_line(GEMINI_HELIUM, stand_in=OR_OPENAI_SOL)
         self.assertIn("the stand-in is idle", line)
 
     def test_the_prefix_caveat_survives_in_every_branch_that_offers_one(self):
         #: The one thing a stand-in does *not* cover, so it cannot be dropped.
-        fallback = plugin.CodexQuotaFallback(model=GEMINI_FLASH_LATEST, until=LATER)
+        fallback = plugin.CodexQuotaFallback(model=GEMINI_HELIUM, until=LATER)
         for kwargs in (
             {"quota": self.quota, "usage": _usage()},
             {"fallback": fallback},
@@ -513,7 +513,7 @@ class QuotaPanelTests(unittest.TestCase):
                 self.assertIn("keep erroring", text)
 
     def test_the_panel_states_the_model_in_every_branch(self):
-        fallback = plugin.CodexQuotaFallback(model=GEMINI_FLASH_LATEST, until=LATER)
+        fallback = plugin.CodexQuotaFallback(model=GEMINI_HELIUM, until=LATER)
         for kwargs in (
             {"usage": _usage(primary_allowed=True)},
             {"quota": self.quota, "usage": _usage()},
@@ -525,7 +525,7 @@ class QuotaPanelTests(unittest.TestCase):
     def test_a_failure_outranks_an_armed_stand_in(self):
         #: A request that had just failed used to be answered with a green
         #: "Stand-in Active" panel that never mentioned the failure.
-        fallback = plugin.CodexQuotaFallback(model=GEMINI_FLASH_LATEST, until=LATER)
+        fallback = plugin.CodexQuotaFallback(model=GEMINI_HELIUM, until=LATER)
         with patch.object(
             plugin, "_codex_quota_saved_model", return_value=OPENAI_CODEX_SOL
         ):
@@ -538,7 +538,7 @@ class QuotaPanelTests(unittest.TestCase):
         self.assertTrue(any("🔁" in label for label in labels), labels)
 
     def test_an_armed_stand_in_alone_still_reads_as_active(self):
-        fallback = plugin.CodexQuotaFallback(model=GEMINI_FLASH_LATEST, until=LATER)
+        fallback = plugin.CodexQuotaFallback(model=GEMINI_HELIUM, until=LATER)
         self.assertIn("Stand-in Active", self.panel(fallback=fallback).text)
 
     def recommended_label(self, **kwargs):
@@ -561,10 +561,10 @@ class QuotaPanelTests(unittest.TestCase):
                 text, starred = self.recommended_label(quota=self.quota, usage=usage)
                 self.assertEqual(len(starred), 1)
                 self.assertIn(
-                    plugin._model_display_name(GEMINI_FLASH_LATEST), starred[0]
+                    plugin._model_display_name(GEMINI_HELIUM), starred[0]
                 )
                 self.assertIn(
-                    plugin._model_display_name(GEMINI_FLASH_LATEST),
+                    plugin._model_display_name(GEMINI_HELIUM),
                     text.split("\n")[0],
                 )
 
@@ -576,14 +576,14 @@ class QuotaPanelTests(unittest.TestCase):
         self.assertNotIn("TL;DR", text)
 
     def test_the_armed_stand_in_is_not_recommended_to_itself(self):
-        fallback = plugin.CodexQuotaFallback(model=GEMINI_FLASH_LATEST, until=LATER)
+        fallback = plugin.CodexQuotaFallback(model=GEMINI_HELIUM, until=LATER)
         _, starred = self.recommended_label(fallback=fallback, usage=_usage())
         self.assertEqual(starred, [])
 
     def test_an_armed_stand_in_still_hears_about_a_better_one(self):
         #: On Gemini with the Reserve free: worth saying, since the Reserve is
         #: the one that keeps the request on Codex.
-        fallback = plugin.CodexQuotaFallback(model=GEMINI_FLASH_LATEST, until=LATER)
+        fallback = plugin.CodexQuotaFallback(model=GEMINI_HELIUM, until=LATER)
         _, starred = self.recommended_label(
             fallback=fallback, usage=_usage(reserve_allowed=True)
         )
@@ -660,7 +660,7 @@ class QuotaCallbackTests(unittest.TestCase):
     def test_owner_can_arm_a_stand_in(self):
         event, armed, _ = self.press(f"cq:s:123:g:{self._future()}")
         armed.assert_called_once()
-        self.assertEqual(armed.call_args.kwargs["model"], GEMINI_FLASH_LATEST)
+        self.assertEqual(armed.call_args.kwargs["model"], GEMINI_HELIUM)
         event.edit.assert_awaited()
 
     def test_another_user_cannot_press_someone_elses_panel(self):
@@ -738,7 +738,7 @@ class CodexStatusCommandTests(unittest.TestCase):
     def test_armed_stand_in_opens_even_without_codex_access(self):
         #: Otherwise a user who lost access could never cancel their stand-in.
         event = SimpleNamespace(sender_id=123, chat_id=456, is_private=True)
-        fallback = plugin.CodexQuotaFallback(model=GEMINI_FLASH_LATEST, until=LATER)
+        fallback = plugin.CodexQuotaFallback(model=GEMINI_HELIUM, until=LATER)
         with ExitStack() as stack:
             enter = stack.enter_context
             enter(
@@ -823,7 +823,7 @@ class StatusLineTests(unittest.TestCase):
         return info.await_args.args[1]
 
     def test_line_appears_only_while_a_stand_in_is_armed(self):
-        armed = plugin.CodexQuotaFallback(model=GEMINI_FLASH_LATEST, until=LATER)
+        armed = plugin.CodexQuotaFallback(model=GEMINI_HELIUM, until=LATER)
         self.assertIn("Codex Stand-in", self.render(armed))
         self.assertNotIn("Codex Stand-in", self.render(None))
 

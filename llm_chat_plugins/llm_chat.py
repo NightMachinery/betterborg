@@ -232,7 +232,7 @@ NOT_SET_IN_TOPIC_DISPLAY_NAME = "Not Set for This Topic"
 
 # Use the litellm model naming convention.
 # See https://docs.litellm.ai/docs/providers/gemini
-DEFAULT_MODEL = GEMINI_FLASH_LATEST  #: Do NOT change the default model unless explicitly instructed to.
+DEFAULT_MODEL = GEMINI_HELIUM  #: Do NOT change the default model unless explicitly instructed to.
 # Alternatives:
 # - "gemini/gemini-2.5-pro"
 # Old 2.5 version: "gemini/gemini-2.5-flash"
@@ -754,7 +754,7 @@ AUDIO_URL_MAGIC_P = os.getenv("AUDIO_URL_MAGIC_P", "True").lower() in (
     "yes",
 )
 #: Summarizes an audio URL when the model in use cannot hear audio.
-AUDIO_URL_FALLBACK_MODEL = GEMINI_FLASH_LATEST
+AUDIO_URL_FALLBACK_MODEL = GEMINI_HELIUM
 
 # Security constants for image processing
 MAX_IMAGE_SIZE = 50 * 1024 * 1024  # 50MB limit
@@ -11177,7 +11177,7 @@ CODEX_QUOTA_CALLBACK_PREFIX = "cq:"
 #: to a different vendor.
 CODEX_QUOTA_FALLBACK_MODELS = {
     "l": OPENAI_CODEX_LUNA_RESERVE,
-    "g": GEMINI_FLASH_LATEST,
+    "g": GEMINI_HELIUM,
     "o": OR_OPENAI_SOL,
 }
 CODEX_QUOTA_SETKEY_COMMANDS = {

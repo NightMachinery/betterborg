@@ -5,7 +5,7 @@ import unittest
 from uniborg import llm_models, llm_util, openai_providers
 from uniborg.constants import (
     GEMINI_FLASH_LITE_LATEST,
-    GEMINI_FLASH_LATEST,
+    GEMINI_HELIUM,
     OPENAI_CODEX_LUNA,
     OPENAI_CODEX_LUNA_RESERVE,
     OPENAI_CODEX_SOL,
@@ -46,8 +46,10 @@ class CodexModelTests(unittest.TestCase):
         for old, new in llm_models.RETIRED_MODELS.items():
             with self.subTest(old=old):
                 #: Codex aliases stay registered as backends of their family.
-                if openai_providers.neutral_for_codex(old) is None:
-                    self.assertNotIn(old, llm_models.MODEL_SPECS_BY_ID)
+                #: Any other that stays, for its name, is out of the menus.
+                spec = llm_models.MODEL_SPECS_BY_ID.get(old)
+                if spec and openai_providers.neutral_for_codex(old) is None:
+                    self.assertTrue(spec.hidden)
                 self.assertIn(new, llm_models.MODEL_SPECS_BY_ID)
                 self.assertEqual(llm_models.current_model_id(old), new)
 
@@ -60,9 +62,7 @@ class CodexModelTests(unittest.TestCase):
         for model in ("pioneer/claude-opus-4-8", "pioneer/custom-model"):
             with self.subTest(model=model):
                 self.assertTrue(llm_models.is_retired_model(model))
-                self.assertEqual(
-                    llm_models.current_model_id(model), GEMINI_FLASH_LATEST
-                )
+                self.assertEqual(llm_models.current_model_id(model), GEMINI_HELIUM)
         self.assertFalse(llm_models.is_retired_model("provider/custom-model"))
         with self.assertRaisesRegex(ValueError, "Pioneer models have been retired"):
             llm_util.get_service_from_model("pioneer/custom-model")

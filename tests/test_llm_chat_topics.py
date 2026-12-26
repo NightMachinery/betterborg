@@ -1376,7 +1376,7 @@ class _MemoryStorage:
 class _TopicSettingsCase(unittest.TestCase):
     """A bot's private chat with topics, and fresh chat and topic stores."""
 
-    CHAT_MODEL = "gemini/gemini-flash-latest"
+    CHAT_MODEL = plugin.GEMINI_HELIUM
     TOPIC_MODEL = plugin.OPENAI_CODEX_LUNA_RESERVE
     PERSONAL_MODEL = "gemini/gemini-flash-lite-latest"
 
@@ -1611,7 +1611,7 @@ class TopicSettingsMenuTests(_TopicSettingsCase):
     """The "Here" commands and menus write the topic they are sent in, and
     their Apply-to row switches them to the whole chat."""
 
-    LEVEL_MODEL = "gemini/gemini-flash-latest"
+    LEVEL_MODEL = plugin.GEMINI_HELIUM
 
     def setUp(self):
         super().setUp()
@@ -1866,11 +1866,13 @@ class TopicSettingsMenuTests(_TopicSettingsCase):
             self.assertEqual(choices[plugin.GPT_ASTRA], "GPT-7.6 Astra")
             self.assertEqual(plugin._model_display_name(plugin.GPT_SOL), "GPT-7.5 Sol")
 
-    def test_the_default_model_has_a_name_though_the_menu_omits_it(self):
+    def test_a_hidden_model_has_a_name_though_the_menu_omits_it(self):
         choices = plugin._model_choices_for_access(admin_p=False, codex_p=False)
-        self.assertNotIn(plugin.DEFAULT_MODEL, choices)
+        self.assertIn(plugin.DEFAULT_MODEL, choices)
+        self.assertNotIn(plugin.GEMINI_FLASH_LATEST, choices)
         self.assertEqual(
-            plugin._model_display_name(plugin.DEFAULT_MODEL), "Gemini Flash (Latest)"
+            plugin._model_display_name(plugin.GEMINI_FLASH_LATEST),
+            "Gemini Flash (Latest)",
         )
 
     def test_get_model_here_shows_no_resolution_for_a_pinned_model(self):
@@ -1981,8 +1983,8 @@ class TopicSettingsMenuTests(_TopicSettingsCase):
         assert_effort("Low", "your personal default")
         self.chats.set_thinking(USER_ID, model=model, level="high")
         assert_effort("High", "the whole-chat default")
-        self.topics.set_thinking(self.key(), model=model, level="disable")
-        assert_effort("Disable", "this topic's saved override")
+        self.topics.set_thinking(self.key(), model=model, level="xhigh")
+        assert_effort("Extra High", "this topic's saved override")
         assert_effort("High", "the whole-chat default", top_id=OTHER_TOPIC_ID)
         assert_effort("High", "the whole-chat default", top_id=None)
         self.chats.set_thinking(USER_ID, model=model, level=None)

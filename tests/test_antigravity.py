@@ -191,6 +191,19 @@ def test_antigravity_dispatch_has_no_key_fallback():
     asyncio.run(scenario())
 
 
+def test_helium_uses_its_newest_listed_stand_in():
+    def select(*ids):
+        models = {"availableModels": [{"modelId": name} for name in ids]}
+        return antigravity.select_model({"models": models}, "gemini/gemini-helium")
+
+    flash, hydrogen = "gemini-3.8-flash-high", "gemini-4-hydrogen-high"
+    assert select(flash) == flash
+    assert select(flash, hydrogen) == hydrogen
+    assert select(flash, hydrogen, "gemini-helium") == "gemini-helium"
+    with pytest.raises(antigravity.AntigravityError, match="gemini-helium"):
+        select("gemini-4-neon-high")
+
+
 def test_select_only_the_requested_model_on_the_accounts_list():
     session = {
         "models": {
@@ -201,7 +214,7 @@ def test_select_only_the_requested_model_on_the_accounts_list():
         }
     }
     assert (
-        antigravity.select_model(session, plugin.DEFAULT_MODEL)
+        antigravity.select_model(session, plugin.GEMINI_FLASH_LATEST)
         == "gemini-3.8-flash-high"
     )
     assert (
