@@ -5,7 +5,7 @@ Below are one message of a {language} learner and their teacher's answer. Note w
 - `kind`: `vocab` for one word (a noun with its article is one word), `phrase` for a fixed expression or a short sentence worth learning whole.
 - `text`: {language}, in dictionary form, at most 60 characters: a noun in the singular with its article, a verb in the infinitive, an adjective without ending. When the learner asked how to say something, the way the teacher puts first.
 - `gloss`: the short English meaning that applied here, at most 80 characters.
-- `asked`: look at what the learner's question names. It names the {language} word and wants to know what that means: `meaning`. It names the meaning in another language and wants the {language} word, also one they have forgotten ("what was the word for ... again?"): `word`. It names neither, such as a request for some new words: null.
+- `asked`: look at what the learner's question names. It names the {language} word and wants to know what that means: `meaning`. It names the meaning in another language and wants the {language} word, also one they have forgotten ("what was the word for ... again?"): `word`. It names neither, such as a request for some new words: null. Only the text in `<message>` is the learner's: the exercise or question at the end of the answer is the teacher's and changes nothing here.
 
 **mistakes**: only what the teacher corrected in the learner's own {language}, one entry per mistake. At most 5.
 
