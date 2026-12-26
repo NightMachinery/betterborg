@@ -99,10 +99,10 @@ class GptTranscriptionTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_audio_goes_out_as_input_audio_on_the_alias(self):
         route = stt_providers.GptRoute(GPT_ASTRA, openai_providers.CODEX)
-        text = await self._transcribe(
+        transcript = await self._transcribe(
             route, [_Attachment("audio/ogg")], outcomes=['{"transcription": "hi"}']
         )
-        self.assertEqual(text, '{"transcription": "hi"}')
+        self.assertEqual(transcript.raw, '{"transcription": "hi"}')
         call = self.calls[0]
         self.assertEqual(call["model"], OPENAI_CODEX_ASTRA)
         instructions, messages = codex_util.messages_to_codex(call["messages"])
@@ -125,12 +125,12 @@ class GptTranscriptionTests(unittest.IsolatedAsyncioTestCase):
             keys=("sk-one", "sk-two"),
             fallback=openai_providers.CODEX,
         )
-        text = await self._transcribe(
+        transcript = await self._transcribe(
             route,
             [_Attachment("audio/ogg")],
             outcomes=[_KeyFailure(), _KeyFailure(), "done"],
         )
-        self.assertEqual(text, "done")
+        self.assertEqual(transcript.raw, "done")
         self.assertEqual(
             [call.get("api_key") for call in self.calls], ["sk-one", "sk-two", None]
         )

@@ -1183,7 +1183,7 @@ async def _run_gpt_job(
                 chosen=openai_backend_chosen(user_id),
             )
             progress.show(f"🎙 Transcribing with {label}")
-            raw = await stt_providers.transcribe_gpt(
+            transcript = await stt_providers.transcribe_gpt(
                 route=route,
                 user_id=user_id,
                 attachments=job.attachments,
@@ -1193,11 +1193,12 @@ async def _run_gpt_job(
             )
     except stt_providers.GptTranscriptionError as exc:
         raise SttRequestError(str(exc)) from None
+    raw = transcript.raw
     text = format_transcription(
         raw, italics_marker=italics_marker, show_visuals=job.shows_visuals()
     )
-    if route.note:
-        text += f"\n\n{italics_marker}{route.note}{italics_marker}"
+    if transcript.note:
+        text += f"\n\n{italics_marker}{transcript.note}{italics_marker}"
     return Transcription(text=text, raw=raw, model_name=label)
 
 

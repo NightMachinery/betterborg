@@ -75,6 +75,12 @@ class CodexImage:
 CodexUsageLimit = _limits.UsageLimit
 
 
+#: How long the Codex gate may take to answer a request with anything at all.
+#: Without a bound, a gate that accepts and hangs would hold a chat for the
+#: SDK's ten minutes. It covers the upload, so audio needs some room.
+GATE_ANSWER_SECONDS = 60
+
+
 class CodexStreamError(RuntimeError):
     def __init__(
         self,
@@ -82,9 +88,13 @@ class CodexStreamError(RuntimeError):
         response: CodexResponse,
         *,
         usage_limit: Optional[CodexUsageLimit] = None,
+        gate_down: bool = False,
     ):
         self.response = response
         self.usage_limit = usage_limit
+        #: The Codex gate could not be reached, or dropped the request before
+        #: any output or tool call: running it elsewhere repeats nothing.
+        self.gate_down = gate_down
         super().__init__(
             message
             + (
@@ -527,6 +537,52 @@ async def _create_async_client(
     return openai.AsyncOpenAI(**kwargs)
 
 
+def _through_gate(client) -> bool:
+    """CLIENT sends to the bot's own Codex gate rather than to OpenAI."""
+    base_url = str(getattr(client, "base_url", None) or codex_device.BACKEND_URL)
+    return base_url.rstrip("/") != codex_device.BACKEND_URL.rstrip("/")
+
+
+async def _gate_stream(client: openai.AsyncOpenAI, kwargs: dict, *, wait):
+    """The response stream, or `httpx.ReadTimeout` when WAIT runs out first."""
+    try:
+        async with wait:
+            return await client.responses.create(**kwargs)
+    except TimeoutError:
+        raise httpx.ReadTimeout("The Codex gate did not answer.") from None
+
+
+def _ending_wait_on_answer(client: openai.AsyncOpenAI, wait) -> openai.AsyncOpenAI:
+    """CLIENT, ending WAIT (an `asyncio.timeout`) at the first HTTP answer.
+
+    A refusal is an answer too: the SDK may sleep and retry after it for longer
+    than WAIT allows, and that is not a gate that is down.
+    """
+
+    async def answered(_response):
+        wait.reschedule(None)
+
+    #: Not `openai.DefaultAsyncHttpxClient`: the SDK refuses it where
+    #: `llm_util.install_llm_gemini_proxy_patch` replaced `httpx.AsyncClient`.
+    return client.with_options(
+        http_client=httpx.AsyncClient(
+            timeout=client.timeout,
+            follow_redirects=True,
+            event_hooks={"response": [answered]},
+        )
+    )
+
+
+def _tool_call_event(stream_event) -> bool:
+    """STREAM_EVENT reports a tool call, started or finished."""
+    item_type = _field(_field(stream_event, "item"), "type")
+    return any(
+        "_call" in kind
+        for kind in (_field(stream_event, "type"), item_type)
+        if isinstance(kind, str)
+    )
+
+
 def _content_part_to_codex(part: dict) -> Optional[dict]:
     part_type = part.get("type")
     if part_type == "text":
@@ -753,6 +809,8 @@ async def _stream_codex_response(
     stream = None
     completed = False
     usage_limit = None
+    gate_p = False
+    tool_called_p = False
     if (
         openai_providers.is_chatgpt_plan_model(model)
         and not plan_token
@@ -834,9 +892,16 @@ async def _stream_codex_response(
                     "Start a new topic or use a shorter history."
                 )
             client = await _create_async_client(max_retries=0, plan_token=plan_token)
-        stream = await client.responses.create(**kwargs)
+        gate_p = codex_account is not None and _through_gate(client)
+        if gate_p:
+            wait = asyncio.timeout(GATE_ANSWER_SECONDS)
+            client = _ending_wait_on_answer(client, wait)
+            stream = await _gate_stream(client, kwargs, wait=wait)
+        else:
+            stream = await client.responses.create(**kwargs)
         async for stream_event in stream:
             event_type = _field(stream_event, "type")
+            tool_called_p = tool_called_p or _tool_call_event(stream_event)
             if event_type in ("response.output_text.delta", "response.refusal.delta"):
                 key = text_key(
                     _field(stream_event, "item_id"),
@@ -903,6 +968,8 @@ async def _stream_codex_response(
                     )
                 raise RuntimeError(_stream_error_message(stream_event))
         if not completed:
+            if gate_p:
+                raise httpx.RemoteProtocolError("The Codex gate ended the stream.")
             raise RuntimeError("Codex stream ended before response completion.")
         if not result.text.strip() and not result.has_image:
             raise RuntimeError("Codex returned an empty result (no text or images).")
@@ -928,10 +995,20 @@ async def _stream_codex_response(
                 codex_model_name(model),
                 network_message,
             )
+        gate_down = False
+        if gate_p and network_message is not None:
+            started_p = bool(result.text or result.has_image or tool_called_p)
+            gate_down = not started_p
+            network_message = (
+                "The connection to the bot's Codex gate was lost during the answer."
+                if started_p
+                else "The bot's Codex gate is down."
+            ) + f"\n{network_message}"
         raise CodexStreamError(
             network_message or str(exc),
             result,
             usage_limit=usage_limit or parse_usage_limit(exc),
+            gate_down=gate_down,
         ) from exc
     finally:
         # Cleanup errors must not mask generation failures or cancellation.

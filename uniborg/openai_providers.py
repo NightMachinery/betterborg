@@ -176,6 +176,10 @@ NO_KEY_NOTE = (
 )
 OPENAI_SPENT_NOTE = "Your OpenAI keys are out of quota, so Codex answered."
 CODEX_SPENT_NOTE = "Codex is over its usage limit, so your OpenAI key answered."
+GATE_DOWN_NOTE = (
+    "The bot's Codex gate is down, so your own OpenAI key answered, "
+    "billed to your OpenAI account."
+)
 NO_KEY_OPENROUTER_NOTE = (
     "You have no OpenAI API key, so OpenRouter answered. "
     "Set one with /setOpenAIKey, or choose a provider with /openaiProvider."

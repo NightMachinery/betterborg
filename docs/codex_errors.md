@@ -26,6 +26,9 @@ and usage-limit handling retain their existing behavior.
 
 Partial text and already-delivered images remain available after a failure.
 The diagnostic adds no retries or model switches, including after partial output.
+The one exception is a Codex gate that is down, for users on the Auto setting
+that starts with Codex: see "The Codex gate" in
+[openai_provider.md](openai_provider.md).
 
 For a DNS failure, check name resolution from the bot's host, verify that
 `/etc/resolv.conf` exists and resolves if it is a symlink, and check the resolver

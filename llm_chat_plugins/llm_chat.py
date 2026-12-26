@@ -4294,6 +4294,14 @@ def _openai_api_keys(user_id: int, *, codex_access: Optional[bool] = None) -> li
     ]
 
 
+async def _own_openai_credential(user_id: int) -> Optional[key_sharing.Credential]:
+    """USER_ID's own OpenAI key, unless it is off, missing or out of credit."""
+    own = key_sharing.own_credential(_credential_chain(user_id, "openai"))
+    if own is None or await OPENAI_QUOTA.key_spent_until(own.api_key):
+        return None
+    return own
+
+
 async def _request_credentials(
     user_id: int, service: str, *, codex_access: bool, model: Optional[str] = None
 ) -> list[key_sharing.Credential]:
@@ -4427,12 +4435,22 @@ def _rerouted(request: RequestModel, backend: str, *, note: str) -> RequestModel
 
 
 class _RerouteRequest(Exception):
-    """The backend of a provider-routed GPT request is spent; try BACKEND."""
+    """A provider-routed GPT request's backend is spent or down; try BACKEND.
 
-    def __init__(self, backend: str, *, note: str):
+    With CREDENTIAL, only on that key; otherwise on the user's whole chain.
+    """
+
+    def __init__(
+        self,
+        backend: str,
+        *,
+        note: str,
+        credential: Optional[key_sharing.Credential] = None,
+    ):
         super().__init__(note)
         self.backend = backend
         self.note = note
+        self.credential = credential
 
 
 def _apply_personal_model_choice(user_id: int, model: str):
@@ -8753,7 +8771,8 @@ async def _openai_provider_menu_text(event, target_id: int) -> str:
             f"key runs out of credit, Codex answers and the key is skipped for "
             f"{hours} hours.",
             f"• **{labels[openai_providers.AUTO_CODEX_FIRST]}**: when Codex hits "
-            "its usage limit, your OpenAI key answers until it resets.",
+            "its usage limit, your OpenAI key answers until it resets. Your own "
+            "key also answers while the bot's Codex gate is down.",
             "",
             "Without an OpenAI key, Codex answers whoever may use it. None of "
             "these models hear audio; audio links go to Gemini Flash. Luna "
@@ -15072,6 +15091,12 @@ async def _generate_with_failover(
                 user_id=user_id,
                 codex_access=codex_access,
             )
+            if reroute.credential is not None:
+                rerouted = replace(
+                    rerouted,
+                    credentials=(reroute.credential,),
+                    api_key=reroute.credential.api_key,
+                )
             if not rerouted.api_key:
                 raise
             keyed = rerouted
@@ -15459,6 +15484,14 @@ async def _generate_response(req: GenerationRequest) -> GenerationResult:
                     raise _RerouteRequest(
                         openai_providers.OPENAI,
                         note=openai_providers.CODEX_SPENT_NOTE,
+                    ) from e
+            if e.gate_down and req.fallback_backend == openai_providers.OPENAI:
+                own = await _own_openai_credential(user_id)
+                if own is not None:
+                    raise _RerouteRequest(
+                        openai_providers.OPENAI,
+                        note=openai_providers.GATE_DOWN_NOTE,
+                        credential=own,
                     ) from e
             if e.usage_limit is not None and guest_p:
                 #: The quota panel needs buttons and a message of its own.

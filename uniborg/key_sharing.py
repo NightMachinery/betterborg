@@ -413,6 +413,11 @@ def chain(
     return result
 
 
+def own_credential(credentials: Iterable[Credential]) -> Optional[Credential]:
+    """The user's own key among CREDENTIALS (a `chain`), never a shared one."""
+    return next((c for c in credentials if c.kind == OWN), None)
+
+
 def move_source(
     *, user_id: int, service: str, token: str, delta: int, current: Iterable[str]
 ) -> None:

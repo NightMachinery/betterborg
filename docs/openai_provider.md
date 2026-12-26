@@ -28,7 +28,8 @@ request path in `llm_chat_plugins/llm_chat.py` (`_route_request_model`).
   same message is retried on Codex and the key is skipped for 72 hours.
 - `auto-codex-first`: Codex first. When the Codex account hits its usage limit,
   the same message is retried on the OpenAI key, and Codex is skipped until the
-  reset its error names (one hour when it names none).
+  reset its error names (one hour when it names none). It also covers a Codex
+  gate that is down (below).
 
 A user on `openai` who has no OpenAI key yet is answered by Codex if they may
 use it, else by OpenRouter if they have an OpenRouter key. Nobody with a
@@ -141,6 +142,36 @@ spent OpenAI key ended a guest answer with "OpenAI request failed" even on an
 auto provider; only the next message, which found the key marked spent, went
 to Codex. A chat answer streamed as a Telegram draft keeps streaming as a draft
 across a retry, and its Stop button cancels whichever attempt is running.
+
+## The Codex gate
+
+A shared Codex account can be reached through a gate: a local server that holds
+the login and passes requests on. A request counts as going through one when
+its account's base URL (`codex_util._get_codex_auth`) is not OpenAI's own Codex
+backend. As of 2026-12-26 every account talks to OpenAI directly, so none of
+this applies yet.
+
+On `auto-codex-first`, a request whose gate is down runs on the user's **own**
+OpenAI key, in chat, guest answers and transcription. The answer says so,
+because it costs that user money.
+
+- **Down** means that the connection was refused, timed out or was lost, or that
+  no HTTP answer came within `GATE_ANSWER_SECONDS` (60, upload included), and
+  that nothing had been produced. After any output or tool call, the error is
+  shown instead: a second run could repeat what the first one did.
+- **A refusal is not down.** Any HTTP answer is shown as the error it is, and it
+  ends the 60-second wait, so the SDK's own retries cannot run into it. A usage
+  limit works as it does without a gate.
+- **Only the user's own key.** Keys shared with the user and the admin share
+  never stand in, and neither does an own key that is out of credit or turned
+  off. Those users, and everyone on another provider setting, see "The bot's
+  Codex gate is down."
+- **Nothing is remembered.** No account is marked spent, so the next message
+  tries the gate again. While a gate accepts and hangs, each message waits the
+  full 60 seconds first.
+
+A gate that sends its response headers and then stalls is caught only by the
+SDK's read timeout of ten minutes.
 
 ## What stays on Codex
 
