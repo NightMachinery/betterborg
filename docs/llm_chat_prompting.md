@@ -29,7 +29,8 @@ See [Telegram rich messages](https://core.telegram.org/bots/api#rich-messages).
 `.de` starts a German lesson: `.de Ich gehe nach Hause`, `.de How do I order a
 coffee?`, or `.de` alone. The bot corrects the learner's sentences and answers in
 simple German. Each German sentence comes with its IPA, a translation and the
-meaning of every word.
+meaning of every word. Everything else is in English, also when the learner writes
+in another language, unless they ask for a different one.
 
 The shortcut expands to `prompts/magic/language-lesson.md` in the user's message,
 as `.teach` does. The lesson therefore stays on for later messages without `.de`
