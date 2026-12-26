@@ -1653,6 +1653,26 @@ def forget_edit_chain(message_obj) -> None:
     EDIT_CHAINS.pop(_edit_chain_key(message_obj), None)
 
 
+def convert_edits(message_obj, convert: typing.Callable[[str], str]) -> None:
+    """Make `edit_message` pass every text for MESSAGE_OBJ through CONVERT.
+
+    For text that a message cannot show as it is, such as a table in classic
+    Markdown: partial, final and error texts are all converted.
+    """
+    message_obj._edit_converter = convert
+
+
+async def leave_only_head(message_obj) -> None:
+    """Delete the messages that continue MESSAGE_OBJ's `edit_message` chain.
+
+    For a caller that replaced the head's text itself. What the head shows is
+    forgotten, so the next `edit_message` always edits it.
+    """
+    edit_state = EDIT_CHAINS.pop(_edit_chain_key(message_obj), None)
+    for child in edit_state.children if edit_state else ():
+        await _safe_delete_message(child)
+
+
 async def edit_message(
     message_obj,
     new_text,
@@ -1750,6 +1770,10 @@ async def edit_message(
     message_id = message_obj.id
     chain_key = _edit_chain_key(message_obj)
 
+    #: Read from the instance: a mock would invent the attribute.
+    convert = getattr(message_obj, "__dict__", {}).get("_edit_converter")
+    if convert is not None:
+        new_text = convert(new_text)
     new_text = new_text.strip()
 
     # Get or create the edit state for this message ID

@@ -230,7 +230,7 @@ class ChatHandlerFallbackTests(unittest.TestCase):
                     plugin,
                     "build_conversation_history",
                     AsyncMock(
-                        return_value=SimpleNamespace(
+                        return_value=plugin.ConversationHistoryResult(
                             history=[{"role": "user", "content": "hello"}],
                             warnings=[],
                         )

@@ -81,6 +81,38 @@ def truncate_utf8(text: str, max_bytes: int, *, suffix: str = "…") -> str:
     return kept.decode("utf-8", errors="ignore") + suffix
 
 
+_TABLE_RULE_RE = re.compile(r"\|[\s|:-]*")
+_CELL_BORDER_RE = re.compile(r"(?<!\\)\|")
+_HEADING_RE = re.compile(r"#{1,6}\s+(.+?)\s*#*")
+
+
+def classic_markdown(text: str) -> str:
+    """GitHub Markdown TEXT, made readable for classic Telegram Markdown.
+
+    A table row becomes its cells with ` · ` between them, a table's rule and
+    empty rows go, and a heading becomes bold. Only rows that start with a pipe
+    count, so a table still being written converts too. Code blocks stay as they
+    are, and converting twice changes nothing more.
+    """
+    lines = []
+    fenced = False
+    for line in text.split("\n"):
+        content = line.strip()
+        if content.startswith("```"):
+            fenced = not fenced
+        elif fenced:
+            pass
+        elif content.startswith("|"):
+            if _TABLE_RULE_RE.fullmatch(content):
+                continue
+            cells = (cell.strip() for cell in _CELL_BORDER_RE.split(content))
+            line = " · ".join(filter(None, cells)).replace("\\|", "|")
+        elif heading := _HEADING_RE.fullmatch(content):
+            line = f"**{heading[1].replace('**', '')}**"
+        lines.append(line)
+    return "\n".join(lines)
+
+
 ##
 #: How an unknown constructor is shown in the flattened text.
 UNSUPPORTED_MARKER = "[unsupported: {}]"

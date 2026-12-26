@@ -230,7 +230,9 @@ class CodexTelegramDeliveryTests(unittest.TestCase):
                     llm_chat,
                     "build_conversation_history",
                     new=AsyncMock(
-                        return_value=SimpleNamespace(history=history, warnings=[])
+                        return_value=llm_chat.ConversationHistoryResult(
+                            history=history, warnings=[]
+                        )
                     ),
                 )
             )
@@ -505,7 +507,7 @@ class CodexTelegramDeliveryTests(unittest.TestCase):
                     llm_chat,
                     "build_conversation_history",
                     new=AsyncMock(
-                        return_value=SimpleNamespace(
+                        return_value=llm_chat.ConversationHistoryResult(
                             history=[{"role": "user", "content": "draw"}], warnings=[]
                         )
                     ),

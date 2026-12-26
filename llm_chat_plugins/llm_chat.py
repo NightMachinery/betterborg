@@ -639,10 +639,12 @@ def _lesson_prompt(language: str) -> str:
     return prompts.read("magic/language-lesson").replace("{language}", language)
 
 
+LESSON_PATTERNS = []
 for _shortcut, _language in LESSON_LANGUAGES.items():
-    PROMPT_REPLACEMENTS[
+    LESSON_PATTERNS.append(
         re.compile(rf"^{re.escape(_shortcut)}{COMMON_PATTERN_SUFFIX}", re.IGNORECASE)
-    ] = partial(_lesson_prompt, _language)
+    )
+    PROMPT_REPLACEMENTS[LESSON_PATTERNS[-1]] = partial(_lesson_prompt, _language)
     _register_manual_prompt(
         _shortcut,
         f"{_language} lesson: corrections, IPA and the meaning of every word",
@@ -1255,6 +1257,8 @@ class ConversationHistoryResult:
 
     history: List[Dict]
     warnings: List[str]
+    #: A lesson shortcut is in the context (`_has_lesson`).
+    lesson_p: bool = False
 
 
 @dataclass
@@ -5618,8 +5622,14 @@ class SystemPromptInfo:
     topic_prompt: Optional[str] = None
 
 
-def get_default_system_prompt():
-    return prompts.read("chat/default") + "\n" + prompts.legacy("BIDI_v1.1.md") + "\n"
+def get_default_system_prompt(*, lesson_p=False):
+    """The prompt of users who set none.
+
+    A lesson brings its own role, tone and language, and `chat/default` would
+    win over them: it is in the system prompt, and the lesson in a user message.
+    """
+    bidi = prompts.legacy("BIDI_v1.1.md") + "\n"
+    return bidi if lesson_p else prompts.read("chat/default") + "\n" + bidi
 
 
 def get_system_prompt_info(
@@ -5629,8 +5639,12 @@ def get_system_prompt_info(
     include_current_time_p=False,
     include_telegram_markdown_p=True,
     timezone="Asia/Tehran",
+    lesson_p=False,
 ) -> SystemPromptInfo:
-    """Returns comprehensive system prompt information for the given event."""
+    """Returns comprehensive system prompt information for the given event.
+
+    LESSON_P is for an answer inside a language lesson.
+    """
     user_id = event.sender_id
     topic_prompt = _topic_setting(
         event.chat_id, _thread_topic_id(event), topic_manager.get_system_prompt
@@ -5639,7 +5653,7 @@ def get_system_prompt_info(
     user_prefs = user_manager.get_prefs(user_id)
     user_prompt = user_prefs.system_prompt
 
-    default_prompt = get_default_system_prompt()
+    default_prompt = get_default_system_prompt(lesson_p=lesson_p)
 
     # Determine effective prompt and source
     if topic_prompt:
@@ -5678,7 +5692,9 @@ def get_system_prompt_info(
 
     if include_telegram_markdown_p:
         additional_sections.append(prompts.read(
-            "chat/rich-markdown" if guest_p or lookup else "chat/telegram-markdown"
+            "chat/rich-markdown"
+            if guest_p or lookup or lesson_p
+            else "chat/telegram-markdown"
         ))
     if include_current_time_p:
         # Get current time in specified timezone
@@ -6642,18 +6658,7 @@ async def _process_message_content(
         processed_text = processed_text.split(BOT_META_INFO_LINE, 1)[0].strip()
 
     if role == "user" and processed_text:
-        processed_text = strip_leading_bot_username(processed_text)
-
-    if role == "user" and processed_text:
-        if re.match(r"^\.s\b", processed_text):
-            processed_text = processed_text[2:].strip()
-
-        # Strip model selection prefixes from all user messages in history
-        #: Enable every access-controlled prefix so history stores no command text.
-        #: This only removes text; model access is gated at send time.
-        prefix_detection = _detect_and_process_message_prefix(
-            processed_text, admin_p=True, codex_p=True
-        )
+        prefix_detection = _detect_history_prefix(processed_text)
         processed_text = prefix_detection.processed_text
         media_profile = _is_media_lookup(prefix_detection)
         if media_profile:
@@ -6786,6 +6791,33 @@ async def _finalize_content_parts(text_buffer: list, media_parts: list) -> list:
     return content_parts
 
 
+def _detect_history_prefix(text: str) -> "PrefixProcessResult":
+    """What a user message in the history asks for, and its text without prefixes."""
+    text = strip_leading_bot_username(text)
+    if re.match(r"^\.s\b", text):
+        text = text[2:].strip()
+    #: Enable every access-controlled prefix so history stores no command text.
+    #: This only removes text; model access is gated at send time.
+    return _detect_and_process_message_prefix(text, admin_p=True, codex_p=True)
+
+
+async def _has_lesson(messages: List[Message]) -> bool:
+    """A user message among MESSAGES, the whole context, starts a language lesson.
+
+    `_process_message_content` expands the shortcut in that message, so the
+    lesson lasts for exactly as long as this is true.
+    """
+    for message in messages:
+        text = getattr(message, "text", None)
+        if not text or await _get_message_role(message) != "user":
+            continue
+        text = _detect_history_prefix(text).processed_text
+        text = MAGIC_PATTERN_AS_USER.sub("", text).strip()
+        if any(pattern.search(text) for pattern in LESSON_PATTERNS):
+            return True
+    return False
+
+
 async def _process_turns_to_history(
     event,
     message_list: List[Message],
@@ -6799,6 +6831,7 @@ async def _process_turns_to_history(
     export_mode: bool = False,
     include_system_prompt_p: bool = True,
     gemini_provider: str = gemini_providers.AI_STUDIO,
+    lesson_p: bool = False,
 ) -> tuple[List[dict], List[str]]:
     """
     Processes a final, sorted list of messages into litellm history format,
@@ -6819,7 +6852,9 @@ async def _process_turns_to_history(
         return history, all_warnings
 
     if include_system_prompt_p:
-        prompt_info = get_system_prompt_info(event, include_current_time_p=False)
+        prompt_info = get_system_prompt_info(
+            event, include_current_time_p=False, lesson_p=lesson_p
+        )
         system_message = {"role": "system", "content": prompt_info.effective_prompt}
         history.insert(0, system_message)
 
@@ -7106,6 +7141,7 @@ async def build_conversation_history(
                 event, messages_to_process
             )
             await _refresh_message_reactions(event.client, chat_id, expanded_messages)
+            lesson_p = await _has_lesson(expanded_messages)
             history, warnings = await _process_turns_to_history(
                 event,
                 expanded_messages,
@@ -7118,12 +7154,15 @@ async def build_conversation_history(
                 export_mode=export_mode,
                 include_system_prompt_p=include_system_prompt_p,
                 gemini_provider=gemini_provider,
+                lesson_p=lesson_p,
             )
             if include_system_prompt_p:
                 append_runtime_context_to_latest_user_message(
                     history, get_runtime_context_text()
                 )
-            return ConversationHistoryResult(history=history, warnings=warnings)
+            return ConversationHistoryResult(
+                history=history, warnings=warnings, lesson_p=lesson_p
+            )
 
         elif context_mode == "last_N":
             message_ids = await history_util.get_last_n_ids(
@@ -7259,6 +7298,7 @@ async def build_conversation_history(
 
     await _refresh_message_reactions(event.client, chat_id, expanded_messages)
 
+    lesson_p = await _has_lesson(expanded_messages)
     history, warnings = await _process_turns_to_history(
         event,
         expanded_messages,
@@ -7271,13 +7311,16 @@ async def build_conversation_history(
         export_mode=export_mode,
         include_system_prompt_p=include_system_prompt_p,
         gemini_provider=gemini_provider,
+        lesson_p=lesson_p,
     )
     if include_system_prompt_p:
         append_runtime_context_to_latest_user_message(
             history, get_runtime_context_text()
         )
 
-    return ConversationHistoryResult(history=history, warnings=warnings)
+    return ConversationHistoryResult(
+        history=history, warnings=warnings, lesson_p=lesson_p
+    )
 
 
 # --- Bot/Userbot Initialization ---
@@ -15593,23 +15636,54 @@ async def _antigravity_image_reply(event, prompt):
         await util.edit_message(status, BOT_META_INFO_PREFIX + str(exc), parse_mode=None)
 
 
+async def _edit_or_reply_rich(event, response, markdown: str) -> None:
+    """Make RESPONSE show rich MARKDOWN, or replace it with a reply that does."""
+    try:
+        await tg_raw.edit_rich_markdown(event, response, markdown)
+        return
+    except errors.MessageNotModifiedError:
+        return
+    except media_lookup.RICH_DELIVERY_ERRORS:
+        await tg_raw.send_rich_markdown(
+            event, markdown, topic_id=_thread_topic_id(event), reply_to=event.id,
+        )
+    try:
+        await response.delete()
+    except errors.RPCError:
+        pass
+
+
 async def _deliver_media_profile(event, response, text):
     async def update_or_reply(markdown):
-        try:
-            await tg_raw.edit_rich_markdown(event, response, markdown)
-            return
-        except errors.MessageNotModifiedError:
-            return
-        except media_lookup.RICH_DELIVERY_ERRORS:
-            await tg_raw.send_rich_markdown(
-                event, markdown, topic_id=_thread_topic_id(event), reply_to=event.id,
-            )
-        try:
-            await response.delete()
-        except errors.RPCError:
-            pass
+        await _edit_or_reply_rich(event, response, markdown)
 
     return await media_lookup.deliver(update_or_reply, text)
+
+
+async def _deliver_lesson(event, response, text: str) -> bool:
+    """Show the lesson answer TEXT as a rich message; False when it must go classic.
+
+    RESPONSE converts its edits (`tg_format.classic_markdown`). A draft cannot
+    become a rich message, so it is first sent in that form, which also stays
+    when Telegram refuses the rich one.
+    """
+    if len(text.encode("utf-8")) > GUEST_RICH_LIMIT_BYTES:
+        return False
+    message = response
+    if isinstance(response, draft_stream.DraftAnswerMessage):
+        await util.edit_message(
+            response, text, parse_mode="md", link_preview=False, strict_delivery=True
+        )
+        message = response.message
+        if message is None:
+            return False
+    try:
+        await _edit_or_reply_rich(event, message, text)
+    except media_lookup.RICH_DELIVERY_ERRORS as e:
+        logger.warning("Telegram refused a rich lesson (%r); sending it classic", e)
+        return False
+    await util.leave_only_head(response)
+    return True
 
 
 async def chat_handler(
@@ -15878,6 +15952,9 @@ async def _chat_handler(
 
         history_result = await build_history(api_key)
         messages = history_result.history
+        lesson_p = history_result.lesson_p and not media_lookup_p
+        if lesson_p:
+            util.convert_edits(response_message, tg_format.classic_markdown)
         warnings = history_result.warnings + list(notes)
         if request_model.quota_fallback_from:
             warnings.append(
@@ -15960,9 +16037,15 @@ async def _chat_handler(
                 file_only_threshold = 8000
 
             with telegram_queue.operation(telegram_queue.Priority.FINAL):
-                rich_sent = media_lookup_p and await _deliver_media_profile(
-                    event, response_message, final_text,
-                )
+                rich_sent = False
+                if media_lookup_p:
+                    rich_sent = await _deliver_media_profile(
+                        event, response_message, final_text,
+                    )
+                elif lesson_p:
+                    rich_sent = await _deliver_lesson(
+                        event, response_message, final_text
+                    )
                 if not rich_sent:
                     await util.edit_message(
                         response_message,
@@ -15998,7 +16081,10 @@ async def _chat_handler(
                 codex_p=user_has_codex_access,
                 prefixed=topic_prefixed,
             )
-            await _handle_tts_response(event, final_text)
+            await _handle_tts_response(
+                event,
+                tg_format.classic_markdown(final_text) if lesson_p else final_text,
+            )
 
         await _log_conversation(event, prefs, model_in_use, messages, final_text)
 
@@ -16456,7 +16542,9 @@ async def _finalize_guest_answer(answer, text: str, *, media_lookup_p=False) -> 
         )
     await answer.finalize(
         text=tg_format.truncate_utf16(
-            text, GUEST_CLASSIC_LIMIT_UNITS, suffix=GUEST_TRUNCATED_NOTE
+            tg_format.classic_markdown(text),
+            GUEST_CLASSIC_LIMIT_UNITS,
+            suffix=GUEST_TRUNCATED_NOTE,
         ),
         parse_mode="md",
     )
@@ -16506,6 +16594,7 @@ async def _run_guest_answer(
             plan.model,
             is_private=False,
             gemini_provider=plan.gemini_provider,
+            lesson_p=lesson_p,
         )
         if not any(entry["role"] != "system" for entry in history):
             return _GuestHistory(history=[], warnings=warnings, new_turns=[])
@@ -16526,6 +16615,11 @@ async def _run_guest_answer(
     try:
         chain = await _guest_continuation(query)
         messages = query.triggers if chain else query.messages
+        lesson_p = any(record.get("lesson") for record in chain) or await _has_lesson(
+            messages
+        )
+        if lesson_p:
+            util.convert_edits(answer, tg_format.classic_markdown)
         built = await build_history(plan.api_key)
         if not built.history:
             await answer.finalize(
@@ -16598,6 +16692,7 @@ async def _run_guest_answer(
                     answer, generation.text.strip(), record_id=record_id
                 ),
                 "parent": chain[-1]["id"] if chain else None,
+                "lesson": lesson_p,
                 "caller_id": query.caller_id,
                 "seen": _guest_seen(query, messages=messages),
             },

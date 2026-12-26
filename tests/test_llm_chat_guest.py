@@ -536,6 +536,25 @@ class ContinuationTests(_GuestTestCase):
         self.assertEqual(records[0]["parent"], records[1]["id"])
         self.assertEqual(records[0]["answer"], "BTC is at $2.")
 
+    def test_a_lesson_goes_on_in_a_reply_to_its_answer(self):
+        self.run_query(_query(f"{BOT_USERNAME} .de Hallo", query_id=1))
+        self.answer_text = "Gut!"
+        self.run_query(
+            self._reply_to_answer(
+                "Danke", date=datetime.datetime.now(datetime.timezone.utc)
+            )
+        )
+        self.run_query(_query(f"{BOT_USERNAME} hi", query_id=3))
+
+        default = plugin.prompts.read("chat/default")
+        self.assertEqual(
+            [
+                default in call.args[0].messages[0]["content"]
+                for call in self.generate.await_args_list
+            ],
+            [False, False, True],
+        )
+
     def test_another_guest_bots_answer_is_not_taken_for_ours(self):
         now = datetime.datetime.now(datetime.timezone.utc)
         self.run_query(_query(f"{BOT_USERNAME} what's eth price?", query_id=1))
@@ -912,6 +931,12 @@ class RichFallbackTests(_GuestTestCase):
         rich, classic = self.edits
         self.assertIn("markdown", rich)
         self.assertEqual(classic, {"text": self.answer_text, "parse_mode": "md"})
+
+    def test_the_classic_form_of_a_table_is_readable(self):
+        self.answer_text = "| a | b |\n| - | - |\n| c | d |"
+        self.run_query(_query(f"{BOT_USERNAME} hi"))
+
+        self.assertEqual(self.edits[-1]["text"], "a · b\nc · d")
 
 
 class LongAnswerTests(_GuestTestCase):

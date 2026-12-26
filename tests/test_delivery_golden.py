@@ -500,6 +500,7 @@ def _run_chat(
     reasoning_level: Optional[str] = None,
     schedule_topic_title=None,
     start_topic_title=None,
+    lesson_p: bool = False,
 ) -> list:
     """Run one message through `chat_handler` and return its delivery log.
 
@@ -612,6 +613,7 @@ def _run_chat(
                     return_value=plugin.ConversationHistoryResult(
                         history=[{"role": "user", "content": text}],
                         warnings=list(warnings),
+                        lesson_p=lesson_p,
                     )
                 ),
             )
@@ -700,6 +702,36 @@ class StreamingDeliveryGoldenTests(unittest.TestCase):
 
     def test_codex(self):
         self.assert_golden(CODEX, CODEX_TIERED_PARTIALS)
+
+
+class LessonDeliveryTests(unittest.TestCase):
+    """An answer inside a language lesson ends as a rich message."""
+
+    def run_lesson(self, *, delivered, lesson_p=True):
+        deliver = AsyncMock(return_value=delivered)
+        with patch.object(plugin, "_deliver_lesson", new=deliver):
+            calls = _run_chat(
+                LITELLM,
+                timed_events=_timed_events(LITELLM, TIERED_TIMELINE),
+                lesson_p=lesson_p,
+            )
+        return calls, deliver
+
+    def test_the_rich_message_replaces_the_final_edit(self):
+        calls, deliver = self.run_lesson(delivered=True)
+        self.assertNotIn(final_edit(TIERED_ANSWER), calls)
+        _event, response, text = deliver.await_args.args
+        self.assertEqual(text, TIERED_ANSWER)
+        self.assertIs(response._edit_converter, plugin.tg_format.classic_markdown)
+
+    def test_a_refused_one_leaves_the_usual_final_edit(self):
+        calls, _ = self.run_lesson(delivered=False)
+        self.assertEqual(calls[-1], final_edit(TIERED_ANSWER))
+
+    def test_other_answers_are_not_touched(self):
+        calls, deliver = self.run_lesson(delivered=True, lesson_p=False)
+        deliver.assert_not_awaited()
+        self.assertEqual(calls[-1], final_edit(TIERED_ANSWER))
 
 
 class TopicTitleHandoffTests(unittest.TestCase):

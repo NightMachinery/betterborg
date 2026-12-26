@@ -38,6 +38,21 @@ for as long as that message is in the context: the same topic, or the same reply
 chain. Every `.de` the user types expands again, on purpose. A model shortcut
 comes first: `.f .de Guten Morgen`.
 
+While a `.de` message is in the context (`_has_lesson`), the request also differs
+in two ways:
+
+- **System prompt.** `chat/default.md` is left out, and `chat/rich-markdown.md`
+  replaces `chat/telegram-markdown.md`. The default prompt tells the model to
+  match the language of the last message, and that beat the lesson's own rule: a
+  Persian message got Persian explanations in 6 of 6 replays, and in none of 12
+  without the default prompt. A system prompt set by the user, chat or topic
+  stays.
+- **Delivery.** The finished answer is a rich message, so it can hold tables.
+  While it is written, tables show as plain lines (`tg_format.classic_markdown`,
+  through `util.convert_edits`), and that form stays if Telegram refuses the rich
+  message or the answer is too long for one. A draft is sent in that form first,
+  then turned rich.
+
 Another language is one more line in `LESSON_LANGUAGES` in `llm_chat.py`.
 
 ## Rich messages in history
