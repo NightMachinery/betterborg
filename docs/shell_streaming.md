@@ -47,7 +47,8 @@ Brish keeps long-lived zsh workers ready; a set of them in one `Brish` object
 is a **pool**. The bot has two:
 
 - The **shell pool**, `util.persistent_brish`: `borg_brish_count` workers (16
-  by default), started at import. `.a`, `.af` and the guest shell run here,
+  by default), started when the shell plugin loads, so a bot without that plugin
+  runs no zsh. `.a`, `.af` and the guest shell run here,
   and the plugin passes it explicitly (`brish=util.persistent_brish`). It
   reads the global when the command runs, after the replied-to files have
   downloaded: a `.x` during the download retires the pool of when the

@@ -1,5 +1,3 @@
-from uniborg.util import embed2, brishz
-from brish import zs
 from pynight.common_ss import ss_get
 from pynight.common_files import mkdir
 import sqlite3

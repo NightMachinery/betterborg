@@ -250,7 +250,8 @@ def brish_server_cleanup(brish_server):
 
 BRISH_BOOT_CMD = "export JBRISH=y ; unset FORCE_INTERACTIVE"
 
-#: The shell's pool: `.a`, `.af` and the guest shell run here.
+#: The shell's pool: `.a`, `.af` and the guest shell run here. The shell plugin
+#: starts it when it loads (`init_brishes`), so bots without a shell run no zsh.
 persistent_brish = None
 #: The pool of every other plugin; see `plugin_brish`.
 _plugin_brish = None
@@ -299,9 +300,6 @@ def init_brishes():
     # global brishes
     # brishes = [Brish(boot_cmd=boot_cmd) for i in range(brish_count)] # range includes 0
     ##
-
-
-init_brishes()
 
 
 def restart_brishes():

@@ -37,6 +37,9 @@ import asyncio
 from brish import z, zp, Brish
 from functools import partial
 
+if util.persistent_brish is None:
+    util.init_brishes()
+
 pattern_a = re.compile(
     r"(?im)^(?:\[(?:(?:In reply to)|(?:Forwarded from))\s+[^]]*\]\n)*\.a(?P<nobrish>a)?(?P<fork>f)?(?P<noalbum>d)?(?P<noglob>n)?\s+(?P<cmd>(?:.|\n)*)$"
 )

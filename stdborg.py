@@ -6,12 +6,13 @@ import logging
 import asyncio
 import os
 import os.path
+from pathlib import Path
 import sys
 import socks
 from uniborg import Uniborg, shell_stream
 from uniborg.util import executor
 from watchfiles import awatch, Change
-from brish import z, zp, zq
+from brish import zp
 
 borg: Uniborg = None
 
@@ -41,8 +42,9 @@ async def borg_init(background_mode=True):
     print(
         f"""Borg created!\nme: {borg.me.first_name or ""} {borg.me.last_name or ""} (@{borg.me.username or "NA"})"""
     )
-    # zp("((${{+functions[bella-magic]}})) && bella-magic")
-    zp("((${{+functions[bell-batman-cave-open]}})) && bell-batman-cave-open")
+    if Path(plugin_path).name == "stdplugins":
+        #: It starts a zsh, which only the shell bot has a use for.
+        zp("((${{+functions[bell-batman-cave-open]}})) && bell-batman-cave-open")
 
     async def watch_plugins(plugin_path):
         #: Polling, as watchgod did: native file events can report a git pull
