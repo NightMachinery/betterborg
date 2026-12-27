@@ -20,9 +20,6 @@ import io
 import mimetypes
 import re
 import json
-import socket
-import ipaddress
-import urllib.parse
 import tempfile
 import hashlib
 import html
@@ -202,7 +199,7 @@ from uniborg.llm_models import DEFAULT_REASONING_EFFORT, ModelSpec
 
 # Redis utilities for smart context state persistence
 from uniborg import redis_util
-from uniborg import request_limits
+from uniborg import public_http, request_limits
 from uniborg import common_util
 from uniborg import topics
 from uniborg import codex_aliases
@@ -1281,6 +1278,9 @@ CHAT_SLOTS_TAKEN = (
 _MEDIA_BUDGET = ContextVar("media_budget", default=None)
 #: Larger files are downloaded again when needed, not kept in Redis.
 MEDIA_CACHE_MAX_BYTES = 20 * request_limits.MB
+#: For the audio that an audio URL leads to, for everybody.
+AUDIO_URL_MAX_BYTES = 500 * request_limits.MB
+AUDIO_URL_TIMEOUT = 15 * 60  # seconds
 
 
 @dataclass
@@ -3899,84 +3899,6 @@ def _media_prompt() -> str:
     return "## Media lookup instructions\n\n" + prompts.read("magic/media")
 
 
-def _validate_url_security(url: str) -> Optional[str]:
-    """
-    Validates URL for security concerns (SSRF protection).
-
-    Args:
-        url: The URL to validate
-
-    Returns:
-        The URL if safe, None if dangerous
-    """
-    try:
-        parsed = urllib.parse.urlparse(url)
-        hostname = parsed.hostname
-
-        if not hostname:
-            logger.warning(f"URL rejected - no hostname: {url}")
-            return None
-
-        # Resolve hostname to IP for security checks
-        ip = socket.gethostbyname(hostname)
-        ip_obj = ipaddress.ip_address(ip)
-
-        # Block private/local/multicast networks (SSRF protection)
-        if ip_obj.is_private:
-            logger.warning(f"URL rejected - private network {ip} for {hostname}: {url}")
-            return None
-        elif ip_obj.is_loopback:
-            logger.warning(
-                f"URL rejected - loopback address {ip} for {hostname}: {url}"
-            )
-            return None
-        elif ip_obj.is_link_local:
-            logger.warning(
-                f"URL rejected - link-local address {ip} for {hostname}: {url}"
-            )
-            return None
-        elif ip_obj.is_multicast:
-            logger.warning(
-                f"URL rejected - multicast address {ip} for {hostname}: {url}"
-            )
-            return None
-
-        # Block dangerous ports commonly used for internal services
-        port = parsed.port or (443 if parsed.scheme == "https" else 80)
-        dangerous_ports = {
-            22,
-            23,
-            25,
-            53,
-            110,
-            143,
-            993,
-            995,
-            1433,
-            3306,
-            5432,
-            6379,
-        }
-        if port in dangerous_ports:
-            logger.warning(f"URL rejected - dangerous port {port}: {url}")
-            return None
-
-        logger.info(f"URL security validation passed for {hostname} ({ip}): {url}")
-        return url
-
-    except socket.gaierror as e:
-        logger.warning(
-            f"URL rejected - DNS resolution failed for {parsed.hostname if 'parsed' in locals() else 'unknown'}: {e}"
-        )
-        return None
-    except (ValueError, ipaddress.AddressValueError) as e:
-        logger.warning(f"URL rejected - invalid IP address: {e}")
-        return None
-    except Exception as e:
-        logger.warning(f"URL rejected - validation error: {e}")
-        return None
-
-
 def _is_url_only_message(text: str) -> Optional[str]:
     """
     Checks if a message contains only a single URL.
@@ -4017,69 +3939,72 @@ def _is_url_only_message(text: str) -> Optional[str]:
     if not match:
         return None
 
-    # Security validation only if we have a URL match
-    return _validate_url_security(text)
+    return text
+
+
+#: What a server may call the audio of a URL that ends like an audio file.
+AUDIO_FILE_TYPES = {"", "application/octet-stream", "binary/octet-stream"}
+
+
+def _audio_response_p(content_type: str, extension: Optional[str]) -> bool:
+    return (
+        content_type.startswith("audio/")
+        or content_type == "application/ogg"
+        or (
+            content_type in AUDIO_FILE_TYPES
+            and extension in common_util.AUDIO_EXTENSIONS
+        )
+    )
 
 
 async def _download_audio_from_url(
-    url: str, *, temp_dir: Path
+    url: str,
+    *,
+    temp_dir: Path,
+    max_bytes: int = AUDIO_URL_MAX_BYTES,
+    timeout: float = AUDIO_URL_TIMEOUT,
+    fetch=public_http.stream,
 ) -> Tuple[Optional[Path], Optional[str]]:
     """
-    Downloads audio from URL and returns the file path.
-
-    Args:
-        url: The URL to download
-        temp_dir: Temporary directory for storing downloaded file
+    Downloads audio from a public URL and returns the file path.
 
     Returns:
         (Path, None) on success; (None, error_message) on failure
     """
+    too_large = f"The file is larger than {max_bytes // request_limits.MB} MB."
     try:
-        # Follow redirects to reach the actual media URL
-        async with httpx.AsyncClient(timeout=60.0, follow_redirects=True) as client:
-            # Stream to file to avoid loading large content in memory
-            async with client.stream("GET", url) as response:
-                status = response.status_code
-                final_url = str(response.url)
-                content_type = (
-                    response.headers.get("content-type", "").split(";")[0].lower()
-                )
-
-                if status not in (200, 206):
-                    return None, (
-                        f"HTTP {status} while downloading. Final URL: {final_url}. "
-                        f"Content-Type: {content_type or 'unknown'}."
-                    )
-
-                # Determine file extension from content-type or URL
+        async with asyncio.timeout(timeout), fetch(url) as found:
+            response, content_type = found.response, found.content_type
+            if response.status_code not in (200, 206):
+                return None, f"The server answered with HTTP {response.status_code}."
+            extension = common_util.url_extension_get(str(found.url))
+            if not _audio_response_p(content_type, extension):
+                return None, "The URL does not lead to an audio file."
+            if extension not in common_util.AUDIO_EXTENSIONS:
                 extension = mimetypes.guess_extension(content_type) or ".audio"
-                if extension == ".audio":
-                    parsed_url = final_url.lower()
-                    for ext in [".mp3", ".wav", ".ogg", ".m4a", ".flac", ".aac"]:
-                        if ext in parsed_url:
-                            extension = ext
-                            break
+            if int(response.headers.get("content-length") or 0) > max_bytes:
+                return None, too_large
 
-                # Save audio file
-                audio_file = temp_dir / f"audio_download{extension}"
-                with open(audio_file, "wb") as f:
-                    async for chunk in response.aiter_bytes(64 * 1024):
-                        if chunk:
-                            f.write(chunk)
-
-        logger.info(f"Downloaded audio file: {audio_file}")
+            #: Streamed to a file to avoid loading large content in memory.
+            audio_file = temp_dir / f"audio_download{extension}"
+            size = 0
+            with open(audio_file, "wb") as f:
+                async for chunk in response.aiter_bytes(64 * 1024):
+                    size += len(chunk)
+                    if size > max_bytes:
+                        return None, too_large
+                    f.write(chunk)
         return audio_file, None
-
+    except public_http.RefusedUrl as e:
+        return None, str(e)
+    except TimeoutError:
+        return None, "The download took too long."
     except httpx.HTTPError as e:
-        traceback.print_exc()
-        err = f"Network error: {e}"
-        logger.error(f"Failed to download audio from {url}: {err}")
-        return None, err
-    except Exception as e:
-        traceback.print_exc()
-        err = f"Unexpected error: {e}"
-        logger.error(f"Failed to download audio from {url}: {err}")
-        return None, err
+        logger.warning("Audio URL download failed: %s", type(e).__name__)
+        return None, "The connection to the server failed."
+    except Exception:
+        logger.exception("Audio URL download failed")
+        return None, "Something went wrong while downloading."
 
 
 @dataclass(frozen=True)
@@ -4139,31 +4064,26 @@ async def _process_audio_url_magic(
         True if processing was initiated, False if failed
     """
     try:
-        # Create temp directory for download
-        import tempfile
-
-        temp_dir = Path(tempfile.gettempdir()) / f"temp_llm_chat_{event.id}"
-        temp_dir.mkdir(exist_ok=True)
-
-        # Download the audio file
-        audio_file_path, err = await _download_audio_from_url(url, temp_dir=temp_dir)
-        if not audio_file_path:
-            details = f"\n\nError: {err}" if err else ""
-            await event.reply(
-                f"{BOT_META_INFO_PREFIX}❌ Failed to download audio from URL{details}"
-            )
-            return False
-
-        # Send the audio file to the chat as a normal file upload
-        print(f"Sending downloaded audio file: {audio_file_path}")
         new_text = f"{MAGIC_STR_AS_USER} .sumaauto"
-        async with borg.action(event.chat, "audio") as action:
-            audio_message = await event.client.send_file(
-                event.chat_id,
-                file=str(audio_file_path),
-                caption=new_text,
-                reply_to=event.id,
+        with tempfile.TemporaryDirectory(prefix="llm_chat_audio_") as temp_dir:
+            audio_file_path, err = await _download_audio_from_url(
+                url, temp_dir=Path(temp_dir)
             )
+            if not audio_file_path:
+                details = f"\n\nError: {err}" if err else ""
+                await event.reply(
+                    f"{BOT_META_INFO_PREFIX}❌ Failed to download audio from URL{details}"
+                )
+                return False
+
+            # Send the audio file to the chat as a normal file upload
+            async with borg.action(event.chat, "audio") as action:
+                audio_message = await event.client.send_file(
+                    event.chat_id,
+                    file=str(audio_file_path),
+                    caption=new_text,
+                    reply_to=event.id,
+                )
         # audio_message._role = "user"
         #: @deprecated This role will only persist for the current conversation turn.
 
@@ -4171,14 +4091,6 @@ async def _process_audio_url_magic(
         #: @deprecated This text will only persist for the current conversation turn.
 
         # print(f"Audio message sent: {audio_message}")
-
-        # Clean up the temporary audio file
-        try:
-            Path(audio_file_path).unlink()
-        except OSError as e:
-            logger.warning(
-                f"Failed to delete temporary audio file {audio_file_path}: {e}"
-            )
 
         # Build a proxy event that points to the uploaded audio message
         proxy = ProxyEvent(
@@ -4602,37 +4514,6 @@ def _reasoning_kwargs(model: str, level: str) -> dict:
     return {"reasoning_effort": level}
 
 
-def _create_retry_logger():
-    """Create a logger function that saves model call details to a temp file."""
-
-    def retry_logger(model_call_dict):
-        # Create a temporary file to save the model call details
-        temp_fd = None
-        temp_path = None
-        try:
-            temp_fd, temp_path = tempfile.mkstemp(suffix=".json", prefix="llm_retry_")
-            with os.fdopen(temp_fd, "w") as f:
-                temp_fd = None  # Successfully handed to fdopen, don't close manually
-                json.dump(model_call_dict, f, indent=2, default=str)
-            print(f"LLM retry call details saved to: {temp_path}")
-        except Exception as e:
-            print(f"Failed to save retry call details: {e}")
-            # Close the file descriptor if it wasn't successfully handed to fdopen
-            if temp_fd is not None:
-                try:
-                    os.close(temp_fd)
-                except:
-                    pass
-            # Clean up the temp file if it was created but writing failed
-            if temp_path and os.path.exists(temp_path):
-                try:
-                    os.unlink(temp_path)
-                except:
-                    pass
-
-    return retry_logger
-
-
 async def _create_server_error_message(
     event,
     exception,
@@ -4759,15 +4640,11 @@ async def _call_llm_with_retry(
             print(
                 f"LLM call failed with server error. Retrying (attempt {MAX_RETRIES - max_retries + 1}/{MAX_RETRIES})..."
             )
-            # Add logger to api_kwargs for the retry
-            retry_api_kwargs = api_kwargs.copy()
-            retry_api_kwargs["logger_fn"] = _create_retry_logger()
-
             await asyncio.sleep(5)  # Small delay before retrying
             return await _call_llm_with_retry(
                 event,
                 response_message,
-                retry_api_kwargs,
+                api_kwargs,
                 edit_interval,
                 max_retries=max_retries - 1,
                 max_retriable_text_length=max_retriable_text_length,
@@ -5960,7 +5837,9 @@ def _is_guest_media_key(file_id: str) -> bool:
 
 
 def _media_cache_key(message: Message) -> str:
-    media_id = getattr(message.media, "id", "unknown")
+    media = message.media
+    held = getattr(media, "photo", None) or getattr(media, "document", None) or media
+    media_id = getattr(held, "id", "unknown")
     if guest_util.is_guest_message(message):
         #: Its chat id and message id are the caller's view of the chat, and
         #: can equal those of a message in one of the bot's own chats.
@@ -16288,7 +16167,7 @@ async def _chat_handler(
         return
 
     response_message = None
-    temp_dir = Path(tempfile.gettempdir()) / f"temp_llm_chat_{event.id}"
+    temp_dir = None
     try:
         topic_prefixed = await _start_topic_title(
             event,
@@ -16300,7 +16179,7 @@ async def _chat_handler(
         response_message = await _response_placeholder(
             event, placeholder_text, prefs=prefs, rich_reply=media_lookup_p,
         )
-        temp_dir.mkdir(exist_ok=True)
+        temp_dir = Path(tempfile.mkdtemp(prefix="llm_chat_"))
 
         if group_id:
             await asyncio.sleep(0.1)  # Allow album messages to arrive
@@ -16492,7 +16371,7 @@ async def _chat_handler(
                 await stream_driver.flush_draft(response_message)
         if group_id:
             bot_util.PROCESSED_GROUP_IDS.discard(group_id)
-        if temp_dir.exists():
+        if temp_dir is not None:
             rmtree(temp_dir, ignore_errors=True)
 
 
@@ -16940,8 +16819,7 @@ async def _run_guest_answer(
     kept (`_guest_media`).
     """
     query = event.query
-    temp_dir = Path(tempfile.gettempdir()) / f"temp_llm_chat_guest_{uuid.uuid4().hex}"
-    temp_dir.mkdir()
+    temp_dir = Path(tempfile.mkdtemp(prefix="llm_chat_guest_"))
     issued_warnings = set()
 
     async def build_history(api_key) -> _GuestHistory:

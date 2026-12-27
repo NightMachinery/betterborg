@@ -1200,14 +1200,13 @@ class SurfaceTests(unittest.TestCase):
 class SharedHelperTests(unittest.TestCase):
     def test_guest_media_cache_keys_include_the_caller(self):
         query = _query(f"{BOT_USERNAME} hi")
-        #: A photo's id is on `.photo`, so the key part is "unknown": without
-        #: the caller, any two messages with the same chat and message id
-        #: would share a cache entry.
+        #: Two callers can see the same chat and message id for different
+        #: messages.
         query.trigger.media = types.MessageMediaPhoto(photo=types.PhotoEmpty(id=5))
 
         self.assertEqual(
             plugin._media_cache_key(query.trigger),
-            f"guest_{CALLER}_{OTHER}_20_unknown",
+            f"guest_{CALLER}_{OTHER}_20_5",
         )
 
     def test_admin_details_never_reach_a_guest_answer(self):
