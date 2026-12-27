@@ -98,7 +98,6 @@ async def handler(event):
 - **`llm_chat_plugins/`**: LLM chat integration plugins
 - **`stt_plugins/`**: Speech-to-text plugins  
 - **`papersonegai_plugins/`**: Papers/research integration
-- **`jlib_plugins/`**: Java library integration
 - **`disabled_plugins/`**: Inactive plugins
 
 ### Key Plugins

@@ -60,8 +60,7 @@ is a **pool**. The bot has two:
 - The **plugin pool**, `util.plugin_brish()`: `borg_plugin_brish_count`
   workers (4 by default), started on its first use. `brishz`,
   `brishz_capture` and `brishz_helper` default to it, so
-  `jlib_plugins/jlib2.py`, `stdplugins/tex2png.py`, `stdplugins/ptv.py`
-  (through `aget_brishz`) and `stdplugins/ebook_processor.py` run here.
+  `stdplugins/ebook_processor.py` runs here.
 
 Both pools boot with `util.BRISH_BOOT_CMD` (`JBRISH=y`).
 
@@ -69,7 +68,7 @@ Why two: with brish 0.4.0, a pool restarts after one of its workers dies (a
 stopped command that needed SIGKILL, or `exit N` in a non-fork `.af`), and
 that restart waits for the lock of every worker of the pool, so for every
 command still running there, an endless one included. On one shared pool, a
-stubborn `.a tail -f` would block `.tex` until it ended. With two pools, a
+stubborn `.a tail -f` would block an ebook until it ended. With two pools, a
 restart of either never stalls the other. Brish 0.4.1 (released) replaces
 only the dead worker, and its `restart()` never waits for a worker in use,
 so there the two pools only keep the shell's commands and the plugins'

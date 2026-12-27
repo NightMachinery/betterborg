@@ -97,7 +97,7 @@ parameter is sent at all.
   `docs/topic_titles.md`), with `disable` shown like `none`.
 
 A prefix only matches when followed by whitespace or the end of the message,
-so another plugin's `.tlg` or `.tex` command is never swallowed. Prefixes are
+so another plugin's `.tlg` command is never swallowed. Prefixes are
 also stripped from earlier messages when history is rebuilt, admin-only ones
 included.
 
