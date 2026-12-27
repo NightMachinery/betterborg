@@ -965,6 +965,29 @@ def create_llm_start_handler(
     return start_handler
 
 
+#: litellm takes the provider, and for some providers the whole address, from the
+#: model id (`oobabooga/http://HOST`). Users type these ids, so only the
+#: providers the bots have keys for are accepted.
+SUPPORTED_MODEL_PREFIXES = (
+    "gemini/",
+    "openrouter/",
+    "openai/",
+    "openai-api/",
+    "openai-codex/",
+    "chatgpt-plan/",
+    "deepseek/",
+    "mistral/",
+)
+
+
+def is_supported_model_id(model: str) -> bool:
+    """Whether MODEL names a supported provider, followed by a plain model name."""
+    prefix, slash, name = model.partition("/")
+    return prefix + slash in SUPPORTED_MODEL_PREFIXES and bool(
+        re.fullmatch(r"[A-Za-z0-9._:/@+~-]+", name)
+    )
+
+
 def get_service_from_model(model: str) -> str:
     """
     Determines the service needed based on the model name.
@@ -991,6 +1014,8 @@ def get_service_from_model(model: str) -> str:
         return "mistral"
     elif model.startswith("pioneer/"):
         raise ValueError("Pioneer models have been retired.")
+    elif not is_supported_model_id(model):
+        raise ValueError("Unsupported model provider.")
     else:
         return "gemini"
 

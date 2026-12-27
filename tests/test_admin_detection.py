@@ -2,6 +2,7 @@ import asyncio
 import datetime
 import logging
 from types import SimpleNamespace
+from unittest.mock import patch
 import unittest
 
 from telethon import types
@@ -134,6 +135,15 @@ class RegularAdminTests(_Quiet):
         message = SimpleNamespace(sender=stranger, out=True)
 
         self.assertTrue(_is_admin(_event(sender=stranger, chat=None, message=message)))
+
+
+    def test_a_bots_own_messages_are_not_admin(self):
+        #: Their text may be a user's doing.
+        me = _user(999, is_self=True)
+        message = SimpleNamespace(sender=me, out=True)
+
+        with patch.object(util, "borg", SimpleNamespace(me=SimpleNamespace(bot=True))):
+            self.assertFalse(_is_admin(_event(sender=me, chat=None, message=message)))
 
 
 class AdminCmdTests(_Quiet):

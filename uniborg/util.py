@@ -566,15 +566,18 @@ async def isAdmin(
             )
 
         sender_id = getattr(sender, "id", None) or getattr(event, "sender_id", None)
-        sender_is_admin = (
-            getattr(sender, "is_self", False)
-            or sender_id in admins
-            or sender_username in admins
+        res = sender_id in admins or (
+            sender_username is not None and sender_username in admins
         )
-        res = sender_is_admin
 
-        if msg:
-            res = res or (getattr(msg, "out", False))
+        #: What a bot wrote is nobody's command: its text may be a user's doing.
+        me = getattr(borg, "me", None)
+        if not getattr(me, "bot", False):
+            res = (
+                res
+                or getattr(sender, "is_self", False)
+                or bool(msg and getattr(msg, "out", False))
+            )
 
         if event:
             chat = None

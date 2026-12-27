@@ -853,6 +853,11 @@ def _is_admin_only_model(model: str) -> bool:
     return model in ADMIN_MODEL_CHOICES
 
 
+UNSUPPORTED_MODEL_ID = "Unknown model. Its id must start with one of: " + ", ".join(
+    llm_util.SUPPORTED_MODEL_PREFIXES
+)
+
+
 async def _can_user_access_model(event, model: str, *, config=None) -> bool:
     """Whether EVENT's sender may use MODEL.
 
@@ -861,6 +866,8 @@ async def _can_user_access_model(event, model: str, *, config=None) -> bool:
     """
     if not model:
         return True
+    if not llm_util.is_supported_model_id(model):
+        return False
     if codex_util.is_codex_model(model):
         config = config or llm_chat_config.load_config()
         return await llm_chat_config.can_use_codex(event, config)
@@ -880,6 +887,8 @@ async def _guard_model_access(event, model: str, *, config=None) -> bool:
 
 
 def _model_access_denial(model: str) -> str:
+    if not llm_util.is_supported_model_id(model):
+        return UNSUPPORTED_MODEL_ID
     return (
         CODEX_ACCESS_DENIED
         if codex_util.is_codex_model(model)
@@ -11758,6 +11767,16 @@ async def _answer_from_luna_reserve(event, *, message_id: int) -> None:
     source = await borg.get_messages(event.chat_id, ids=message_id)
     if source is None:
         await event.answer("That message is no longer available.", alert=True)
+        return
+    #: The id comes from the button's data, which a client can make up, and the
+    #: request runs with the rights of the message's author. So only the author
+    #: may have it answered.
+    if (
+        getattr(source, "out", False)
+        or event.sender_id is None
+        or getattr(source, "sender_id", None) != event.sender_id
+    ):
+        await event.answer("Only its sender can have this answered.", alert=True)
         return
 
     await event.answer("Answering from the Luna Reserve…")

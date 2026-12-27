@@ -277,8 +277,8 @@ class LunaReserveButtonTests(unittest.TestCase):
         self.assertEqual(self.buttons(usage=plugin.codex_util.CodexUsage()), [])
 
     def test_the_tap_reruns_that_message_on_the_reserve(self):
-        source = SimpleNamespace(id=99, text="hello")
-        event = SimpleNamespace(chat_id=456, answer=AsyncMock())
+        source = SimpleNamespace(id=99, text="hello", sender_id=123, out=False)
+        event = SimpleNamespace(chat_id=456, sender_id=123, answer=AsyncMock())
         with ExitStack() as stack:
             stack.enter_context(
                 patch.object(
@@ -296,6 +296,25 @@ class LunaReserveButtonTests(unittest.TestCase):
             handler.await_args.kwargs["forced_model"], OPENAI_CODEX_LUNA_RESERVE
         )
         self.assertEqual(handler.await_args.args[0].text, "hello")
+
+    def test_a_made_up_id_cannot_borrow_another_authors_rights(self):
+        for name, sender_id, out in (
+            ("another user", 789, False),
+            ("the bot", 1, True),
+            ("the bot, shown as the presser", 123, True),
+            ("an unknown author", None, False),
+        ):
+            source = SimpleNamespace(id=99, text="hi", sender_id=sender_id, out=out)
+            event = SimpleNamespace(chat_id=456, sender_id=123, answer=AsyncMock())
+            fake = SimpleNamespace(get_messages=AsyncMock(return_value=source))
+            with (
+                self.subTest(name),
+                patch.object(builtins, "borg", fake),
+                patch.object(plugin, "chat_handler", new=AsyncMock()) as handler,
+            ):
+                asyncio.run(plugin._answer_from_luna_reserve(event, message_id=99))
+                handler.assert_not_awaited()
+                self.assertTrue(event.answer.await_args.kwargs["alert"])
 
     def test_a_vanished_message_is_reported_rather_than_rerun(self):
         event = SimpleNamespace(chat_id=456, answer=AsyncMock())

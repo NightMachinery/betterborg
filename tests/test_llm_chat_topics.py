@@ -1422,7 +1422,7 @@ class TopicSettingsResolutionTests(_TopicSettingsCase):
         self.assertEqual(self.model(), self.TOPIC_MODEL)
         self.assertEqual(self.model(OTHER_TOPIC_ID), self.CHAT_MODEL)
         self.assertEqual(self.model(None), self.CHAT_MODEL)
-        self.assertEqual(self.model(prefix_model="x/y"), "x/y")
+        self.assertEqual(self.model(prefix_model="openrouter/x"), "openrouter/x")
 
     def test_an_unset_topic_falls_through_to_the_personal_model(self):
         self.assertEqual(self.model(), self.PERSONAL_MODEL)
@@ -1765,9 +1765,9 @@ class TopicSettingsMenuTests(_TopicSettingsCase):
         self.assertEqual(self.pending[USER_ID]["type"], "chatmodel")
         self.assertEqual(self.topics.storage.data, {})
 
-        self.typed("custom/model")
+        self.typed("openrouter/custom-model")
 
-        self.assertEqual(self.chats.get_model(USER_ID), "custom/model")
+        self.assertEqual(self.chats.get_model(USER_ID), "openrouter/custom-model")
         self.assertIsNone(self.topics.get_model(self.key()))
 
     def test_a_chat_press_in_a_topic_keeps_the_apply_to_row(self):
@@ -1805,8 +1805,8 @@ class TopicSettingsMenuTests(_TopicSettingsCase):
 
     def test_typed_model_ids_and_resets_go_to_the_topic(self):
         self.command(plugin.set_model_here_handler, "/setModelHere")
-        self.typed("custom/model")
-        self.assertEqual(self.topics.get_model(self.key()), "custom/model")
+        self.typed("openrouter/custom-model")
+        self.assertEqual(self.topics.get_model(self.key()), "openrouter/custom-model")
 
         self.command(plugin.set_model_here_handler, "/setModelHere")
         self.typed("not set")
@@ -1815,10 +1815,10 @@ class TopicSettingsMenuTests(_TopicSettingsCase):
 
     def test_the_argument_form_sets_the_topic_and_points_to_the_chat(self):
         event = self.command(
-            plugin.set_model_here_handler, "/setModelHere x/y", argument="x/y"
+            plugin.set_model_here_handler, "/setModelHere openrouter/x", argument="openrouter/x"
         )
 
-        self.assertEqual(self.topics.get_model(self.key()), "x/y")
+        self.assertEqual(self.topics.get_model(self.key()), "openrouter/x")
         self.assertIsNone(self.chats.get_model(USER_ID))
         self.assertIn("💬 Whole Chat", event.reply.await_args.args[0])
 
@@ -2017,14 +2017,14 @@ class TopicSettingsMenuTests(_TopicSettingsCase):
         )
 
     def test_get_model_here_identifies_models_without_reasoning_support(self):
-        self.topics.set_model(self.key(), "custom/non-reasoning")
+        self.topics.set_model(self.key(), "mistral/non-reasoning")
         event = self.command(plugin.get_model_here_handler, "/getModelHere")
         text = event.reply.await_args.args[0]
         self.assertIn("**Reasoning effort:** `Not supported by this model`", text)
         self.assertIn("Source: this model's capabilities.", text)
 
     def test_get_model_here_distinguishes_provider_default_from_unsupported(self):
-        model = "custom/provider-default"
+        model = "openrouter/provider-default"
         self.topics.set_model(self.key(), model)
         spec = plugin.ModelSpec(
             id=model, display_name=model, reasoning_levels=("low", "high")
