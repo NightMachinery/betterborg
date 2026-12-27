@@ -61,6 +61,53 @@ class ConnectionErrorTests(unittest.TestCase):
         self.assertIn("caused by ConnectError", text)
         self.assertIn("**Proxy:**", text)
 
+    def reply_to(self, exception, *, admin=False, private=True, secrets=()):
+        event = SimpleNamespace(is_private=private, message=None)
+        with patch.object(
+            llm_util.util, "isAdmin", AsyncMock(return_value=admin)
+        ), patch.object(
+            llm_util.util, "discreet_send", AsyncMock()
+        ) as send, patch.object(
+            llm_util.traceback, "print_exc"
+        ):
+            asyncio.run(
+                llm_util.handle_llm_error(
+                    event=event, exception=exception, secrets=secrets
+                )
+            )
+        return send.await_args.args[1]
+
+    def test_a_quota_error_gets_a_fixed_sentence(self):
+        error = RuntimeError("Quota exceeded for project synthetic-project")
+        for admin, private in ((False, True), (False, False), (True, False)):
+            text = self.reply_to(error, admin=admin, private=private)
+            self.assertIn(llm_util.QUOTA_MESSAGE, text)
+            self.assertNotIn("synthetic-project", text)
+        self.assertIn("synthetic-project", self.reply_to(error, admin=True))
+
+    def test_other_errors_that_say_exceeded_stay_unexplained(self):
+        text = self.reply_to(RuntimeError("Max retries exceeded with host=internal"))
+        self.assertNotIn("internal", text)
+        self.assertNotIn(llm_util.QUOTA_MESSAGE, text)
+
+    def test_the_requests_key_never_shows(self):
+        text = self.reply_to(
+            RuntimeError("refused synthetic-key and sk-abc***********wxyz"),
+            admin=True,
+            secrets=(None, "synthetic-key"),
+        )
+        self.assertIn("refused [redacted] and [redacted]", text)
+
+    def test_a_rate_limit_hides_the_project_from_users(self):
+        body = (
+            'b\'{"error": {"message": "Quota exceeded for consumer '
+            "project_number:123456\"}}'"
+        )
+        error = llm_util.RateLimitException(body, original_exception=Exception(body))
+        self.assertNotIn("123456", self.reply_to(error))
+        self.assertIn("Quota exceeded", self.reply_to(error))
+        self.assertIn("123456", self.reply_to(error, admin=True))
+
 
 if __name__ == "__main__":
     unittest.main()

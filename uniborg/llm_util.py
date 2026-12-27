@@ -503,6 +503,7 @@ async def _handle_common_error_cases(
     response_message=None,
     service: str = None,
     error_id: str = None,
+    secrets=(),
 ) -> bool:
     """Handle common error cases that apply to both LLM and TTS errors.
 
@@ -523,9 +524,10 @@ async def _handle_common_error_cases(
             try:
                 # Extract main error message
                 if "error" in error_data and "message" in error_data["error"]:
-                    error_message += (
-                        f"**Details:** {error_data['error']['message']}\n\n"
-                    )
+                    details = redact_secrets(error_data["error"]["message"], secrets)
+                    if not await may_show_admin_details(event):
+                        details = GOOGLE_PROJECT_RE.sub(r"\1[hidden]", details)
+                    error_message += f"**Details:** {details}\n\n"
 
                 # Extract quota information
                 if "error" in error_data and "details" in error_data["error"]:
@@ -595,15 +597,18 @@ async def _handle_common_error_cases(
                 # Show full JSON for admins
                 is_admin = await may_show_admin_details(event)
                 if is_admin:
-                    formatted_json = json.dumps(error_data, indent=2)
+                    formatted_json = redact_secrets(
+                        json.dumps(error_data, indent=2), secrets
+                    )
                     error_message += f"**Full error details (admin only):**\n```\n{formatted_json}\n```"
 
         else:
             # Fallback if no JSON found - put whole message in code block for admins
             is_admin = await may_show_admin_details(event)
             if is_admin:
+                raw = redact_secrets(original_msg, secrets)
                 error_message += (
-                    f"**Raw error message (admin only):**\n```\n{original_msg}\n```"
+                    f"**Raw error message (admin only):**\n```\n{raw}\n```"
                 )
             else:
                 # error_message += "You have sent too many requests in a short period. Please wait and try again.\n\n"
@@ -739,7 +744,8 @@ async def _handle_common_error_cases(
         # Add error details if admin and private
         if should_show_details and error_detail_msg:
             user_friendly_message += (
-                f"\n**Error details (admin only):** {error_detail_msg}"
+                "\n**Error details (admin only):** "
+                + redact_secrets(error_detail_msg, secrets)
             )
 
         # Send the message
@@ -804,6 +810,24 @@ def connection_failure_message(label: str) -> str:
     )
 
 
+#: The shapes of the providers' keys, for a key that `secrets` does not name.
+API_KEY_RE = re.compile(r"\bAIza[\w-]{30,}|\bAQ\.[\w-]{20,}|\bsk-[\w*-]{8,}")
+#: How Google names the project behind a key; with a shared key, not the user's own.
+GOOGLE_PROJECT_RE = re.compile(r"\b(project_number:|projects?[ /])\d+")
+QUOTA_MESSAGE = (
+    "The provider says that a quota or rate limit is used up. "
+    "Try again later, or check the limits of the API key."
+)
+
+
+def redact_secrets(text: str, secrets=()) -> str:
+    """TEXT without SECRETS and without anything that looks like an API key."""
+    for secret in secrets:
+        if secret:
+            text = text.replace(secret, "[redacted]")
+    return API_KEY_RE.sub("[redacted]", text)
+
+
 def admin_error_details(exception, *, proxy_url: str = None, secrets=()) -> str:
     """Markdown details of EXCEPTION for admins.
 
@@ -814,10 +838,7 @@ def admin_error_details(exception, *, proxy_url: str = None, secrets=()) -> str:
     connection = find_connection_error(exception)
     if connection is not None and connection is not exception:
         text += f" (caused by {type(connection).__name__}: {connection})"
-    for secret in secrets:
-        if secret:
-            text = text.replace(secret, "[redacted]")
-    details = f"**Error:** {text}"
+    details = f"**Error:** {redact_secrets(text, secrets)}"
     if connection is not None and proxy_url:
         details += (
             f"\n**Proxy:** `{redact_url_credentials(proxy_url)}` "
@@ -833,15 +854,14 @@ def admin_private_chat_p(event) -> bool:
     )
 
 
-def _should_show_error_details(
-    error_message: str, is_admin: bool, is_private: bool
-) -> bool:
-    """Determine if error details should be shown to the user."""
-    if "quota" in error_message.lower() or "exceeded" in error_message.lower():
-        return True
-    if is_private and is_admin:
-        return True
-    return False
+def quota_error_p(exception) -> bool:
+    return bool(
+        re.search(
+            r"quota|resource_exhausted|(rate|usage) limit|limit exceeded",
+            str(exception),
+            re.IGNORECASE,
+        )
+    )
 
 
 async def handle_error(
@@ -854,14 +874,15 @@ async def handle_error(
     base_error_message: str = None,
     error_id_p: bool = True,
     proxy_url: str = None,
+    secrets=(),
 ):
     """A unified error handler for LLM and TTS related operations.
 
     PROXY_URL is the proxy the failed request went through, named to admins when the
-    request could not connect.
+    request could not connect. SECRETS, such as the request's key, are redacted.
+    Only an admin in private sees the text of an unexpected exception.
     """
     error_id = uuid.uuid4() if error_id_p else None
-    error_message = str(exception)
 
     # Handle common error cases
     if await _handle_common_error_cases(
@@ -870,6 +891,7 @@ async def handle_error(
         response_message=response_message,
         service=service,
         error_id=str(error_id) if error_id else None,
+        secrets=secrets,
     ):
         return
 
@@ -887,13 +909,12 @@ async def handle_error(
         else base_user_facing_error
     )
 
-    is_admin = await util.isAdmin(event)
-    is_private = event.is_private
-
-    if _should_show_error_details(error_message, is_admin, is_private):
+    if event.is_private and await may_show_admin_details(event):
         user_facing_error = f"{user_facing_error}\n\n" + admin_error_details(
-            exception, proxy_url=proxy_url
+            exception, proxy_url=proxy_url, secrets=secrets
         )
+    elif quota_error_p(exception):
+        user_facing_error = f"{user_facing_error}\n\n{QUOTA_MESSAGE}"
 
     try:
         if response_message:
@@ -927,6 +948,7 @@ async def handle_llm_error(
     base_error_message: str = None,
     error_id_p: bool = True,
     proxy_url: str = None,
+    secrets=(),
 ):
     """A generic error handler for LLM related operations."""
     await handle_error(
@@ -938,6 +960,7 @@ async def handle_llm_error(
         base_error_message=base_error_message,
         error_id_p=error_id_p,
         proxy_url=proxy_url,
+        secrets=secrets,
     )
 
 

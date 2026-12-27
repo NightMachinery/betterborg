@@ -185,5 +185,65 @@ class SlotTests(unittest.TestCase):
             self.assertEqual(slots.running(USER), 3)
 
 
+class GroupSpeechTests(unittest.TestCase):
+    """Speech in a group is for its admins to turn on."""
+
+    MODEL = next(key for key in plugin.tts_util.TTS_MODELS if key != "Disabled")
+
+    def run_as(self, handler, event, *, group_admin):
+        with patch.object(
+            plugin.util, "isAdmin", AsyncMock(return_value=False)
+        ), patch.object(
+            plugin.util, "is_group_admin", AsyncMock(return_value=group_admin)
+        ), patch.object(
+            plugin.bot_util, "present_options", AsyncMock()
+        ) as menu, patch.object(
+            plugin.chat_manager, "get_tts_model", return_value="Disabled"
+        ), patch.object(
+            plugin.chat_manager, "set_tts_model"
+        ) as set_model:
+            asyncio.run(handler(event))
+        return menu, set_model
+
+    def event(self, *, private=False, data=b""):
+        return SimpleNamespace(
+            is_private=private,
+            chat_id=-5,
+            sender_id=USER,
+            data=data,
+            reply=AsyncMock(),
+            answer=AsyncMock(),
+            edit=AsyncMock(),
+        )
+
+    def test_the_command_is_for_group_admins(self):
+        for private, admin, allowed in (
+            (False, False, False),
+            (False, True, True),
+            (True, False, True),
+        ):
+            event = self.event(private=private)
+            menu, _ = self.run_as(plugin.tts_handler, event, group_admin=admin)
+            self.assertEqual(menu.await_count, int(allowed))
+            self.assertEqual(event.reply.await_count, int(not allowed))
+
+    def test_the_menu_is_for_group_admins_too(self):
+        data = f"tts_{plugin.bot_util.sanitize_callback_data(self.MODEL)}".encode()
+        for admin in (False, True):
+            event = self.event(data=data)
+            _, set_model = self.run_as(
+                plugin.callback_handler, event, group_admin=admin
+            )
+            if admin:
+                set_model.assert_called_once_with(-5, self.MODEL)
+            else:
+                set_model.assert_not_called()
+
+    def test_an_unknown_model_is_not_stored(self):
+        event = self.event(data=b"tts_other")
+        _, set_model = self.run_as(plugin.callback_handler, event, group_admin=True)
+        set_model.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()

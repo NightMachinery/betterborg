@@ -1335,6 +1335,7 @@ async def llm_stt(*, cwd, event, model_choice=None, log=True):
             ),
             error_id_p=True,
             proxy_url=llm_util.gemini_proxy_url(),
+            secrets=(job.api_key,),
         )
 
 

@@ -4638,13 +4638,15 @@ async def _create_server_error_message(
     exception,
     *,
     message_postfix="",
+    secrets=(),
 ) -> str:
     """Create a server error message with admin details if applicable."""
     base_message = "The AI model's server is currently unavailable. This is likely an upstream issue. Please try again later."
     base_message += message_postfix
 
     if await llm_util.may_show_admin_details(event):
-        base_message += f"\n\n**Error:**\n```{str(exception)}\n```"
+        details = llm_util.redact_secrets(str(exception), secrets)
+        base_message += f"\n\n**Error:**\n```{details}\n```"
     return base_message
 
 
@@ -4750,6 +4752,7 @@ async def _call_llm_with_retry(
                     event,
                     e,
                     message_postfix=f"\n\n{msg}",
+                    secrets=(api_kwargs.get("api_key"),),
                 )
                 raise llm_util.TelegramUserReplyException(error_message)
 
@@ -4777,6 +4780,7 @@ async def _call_llm_with_retry(
                 event,
                 e,
                 message_postfix=f"\n\n{msg}",
+                secrets=(api_kwargs.get("api_key"),),
             )
             raise llm_util.TelegramUserReplyException(error_message)
         else:
@@ -7889,7 +7893,7 @@ async def initialize_llm_chat():
 
     # Populate callback hash map for persistent button handling
     bot_util.populate_callback_hash_map(
-        MODEL_CHOICES, ADMIN_MODEL_CHOICES, CODEX_MODEL_CHOICES
+        MODEL_CHOICES, ADMIN_MODEL_CHOICES, CODEX_MODEL_CHOICES, tts_util.TTS_MODELS
     )
 
     register_handlers()
@@ -12908,8 +12912,26 @@ async def json_mode_handler(event):
     )
 
 
+async def _may_change_chat_speech(event) -> bool:
+    """Whether the sender may choose the speech settings of the whole chat."""
+    return bool(
+        event.is_private
+        or await util.isAdmin(event)
+        or await util.is_group_admin(event)
+    )
+
+
+GROUP_ADMIN_NEEDED = (
+    f"{BOT_META_INFO_PREFIX}You must be a group admin or bot admin "
+    "to use this command in a group."
+)
+
+
 async def tts_handler(event):
     """Handle /tts command - per-chat TTS model selection"""
+    if not await _may_change_chat_speech(event):
+        await event.reply(GROUP_ADMIN_NEEDED)
+        return
     current_model = chat_manager.get_tts_model(event.chat_id)
     await bot_util.present_options(
         event,
@@ -12941,13 +12963,8 @@ async def gemini_voice_handler(event):
 
 async def gemini_voice_here_handler(event):
     """Handle /geminiVoiceHere - per-chat voice override"""
-    is_bot_admin = await util.isAdmin(event)
-    is_group_admin = await util.is_group_admin(event)
-
-    if not event.is_private and not (is_bot_admin or is_group_admin):
-        await event.reply(
-            f"{BOT_META_INFO_PREFIX}You must be a group admin or bot admin to use this command in a group."
-        )
+    if not await _may_change_chat_speech(event):
+        await event.reply(GROUP_ADMIN_NEEDED)
         return
 
     current_voice = chat_manager.get_tts_voice_override(event.chat_id)
@@ -13764,7 +13781,15 @@ async def callback_handler(event):
         await event.edit(buttons=util.build_menu(buttons, n_cols=2))
         await event.answer("Group activation mode updated.")
     elif data_str.startswith("tts_"):
-        model = data_str.split("_", 1)[1]
+        model = bot_util.unsanitize_callback_data(data_str.split("_", 1)[1])
+        if not await _may_change_chat_speech(event):
+            await event.answer("Admin access required.", alert=True)
+            return
+        if model not in tts_util.TTS_MODELS:
+            await event.answer(
+                "That model is no longer offered. Send /tts again.", alert=True
+            )
+            return
         chat_manager.set_tts_model(event.chat_id, model)
         buttons = [
             tg_compat.callback_button(
@@ -13789,11 +13814,7 @@ async def callback_handler(event):
         await event.answer(f"Global voice set to {voice}")
     elif data_str.startswith("voicehere_"):
         voice = data_str.split("_", 1)[1]
-        # Check admin permissions for chat voice changes
-        is_bot_admin = await util.isAdmin(event)
-        is_group_admin = await util.is_group_admin(event)
-
-        if not event.is_private and not (is_bot_admin or is_group_admin):
+        if not await _may_change_chat_speech(event):
             await event.answer("Admin access required.", alert=True)
             return
 
@@ -14074,6 +14095,9 @@ async def generic_input_handler(event):
                         f"{BOT_META_INFO_PREFIX}✅ Tool **{selected_key}** has been {'enabled' if is_enabled else 'disabled'}."
                     )
                 elif input_type == "tts_selection":
+                    if not await _may_change_chat_speech(event):
+                        await event.reply(GROUP_ADMIN_NEEDED)
+                        return
                     chat_manager.set_tts_model(event.chat_id, selected_key)
                     await event.reply(
                         f"{BOT_META_INFO_PREFIX}✅ TTS model set to: **{tts_util.TTS_MODELS[selected_key]}**"
@@ -14084,14 +14108,8 @@ async def generic_input_handler(event):
                         f"{BOT_META_INFO_PREFIX}✅ Global voice set to: **{selected_key}: {tts_util.GEMINI_VOICES[selected_key]}**"
                     )
                 elif input_type == "voice_here_selection":
-                    # Check admin permissions
-                    is_bot_admin = await util.isAdmin(event)
-                    is_group_admin = await util.is_group_admin(event)
-
-                    if not event.is_private and not (is_bot_admin or is_group_admin):
-                        await event.reply(
-                            f"{BOT_META_INFO_PREFIX}You must be a group admin or bot admin to use this command in a group."
-                        )
+                    if not await _may_change_chat_speech(event):
+                        await event.reply(GROUP_ADMIN_NEEDED)
                         return
 
                     voice_to_set = None if selected_key == "" else selected_key
@@ -14702,6 +14720,7 @@ async def is_valid_chat_message(event: events.NewMessage.Event) -> bool:
 
 async def _handle_tts_response(event, response_text: str):
     """Handle TTS generation for LLM responses."""
+    api_key = None
     try:
         sender_id = event.sender_id
 
@@ -14770,7 +14789,9 @@ async def _handle_tts_response(event, response_text: str):
 
     except Exception as e:
         # Handle TTS errors gracefully
-        await tts_util.handle_tts_error(event=event, exception=e, service="gemini")
+        await tts_util.handle_tts_error(
+            event=event, exception=e, service="gemini", secrets=(api_key,)
+        )
 
 
 async def handle_live_mode_message(event):
@@ -15132,6 +15153,12 @@ class KeyedRequest:
     @property
     def credential(self) -> Optional[key_sharing.Credential]:
         return self.credentials[self.key_index] if self.credentials else None
+
+    @property
+    def secrets(self) -> Tuple[str, ...]:
+        """All the keys, for `llm_util.redact_secrets`."""
+        keys = (self.api_key, *(c.api_key for c in self.credentials))
+        return tuple(key for key in keys if key)
 
     @property
     def next_key_p(self) -> bool:
@@ -16453,6 +16480,7 @@ async def _chat_handler(
             service=service_needed,
             base_error_message="An error occurred. You can send the inputs that caused this error to the bot developer.",
             error_id_p=True,
+            secrets=keyed.secrets,
         )
     finally:
         if slot_p:
@@ -17072,6 +17100,7 @@ async def _run_guest_answer(
             service=plan.service,
             base_error_message="An error occurred.",
             error_id_p=True,
+            secrets=plan.keyed.secrets,
         )
     finally:
         rmtree(temp_dir, ignore_errors=True)

@@ -2514,17 +2514,16 @@ def build_menu(buttons, n_cols):
 async def is_group_admin(event) -> bool:
     """Checks if the sender of the event is a group administrator or creator."""
     if not event.is_private:
-        chat = await event.get_chat()
-        sender = await event.get_sender()
-        if chat.megagroup or chat.channel:
-            try:
-                permissions = await event.client.get_permissions(chat, sender)
-                return permissions and (permissions.is_admin or permissions.is_creator)
-            except Exception as e:
-                print(
-                    f"Could not get permissions for {sender.id} in chat {chat.id}: {e}"
-                )
-                return False
+        try:
+            permissions = await event.client.get_permissions(
+                await event.get_chat(), await event.get_sender()
+            )
+            return bool(
+                permissions and (permissions.is_admin or permissions.is_creator)
+            )
+        except Exception as e:
+            print(f"Could not get the sender's permissions: {type(e).__name__}")
+            return False
     return False
 
 
