@@ -1,0 +1,46 @@
+# Running a bot with little access
+
+The chat, transcription, speech and papers bots need no shell and only a few
+folders, so a host can run each as a user of its own, with the checkout read-only.
+The shell bot (`stdplugins`) cannot be confined this way: its commands need
+whatever its admins need.
+
+## Starting
+
+```bash
+python deployment/run_bot.py llm_chat    # or stt, tts, papersonegai
+```
+
+This replaces the bot's environment with the variables it needs, then runs
+`stdborg.py` with the same Python. Which variables those are is in `BOTS` in that
+file; `--dry-run` prints their names. Everything else in the calling shell, such
+as other programs' tokens, stays out of the process. The bots' own settings
+(`borg_...`, `BORG_...`) are passed on.
+
+`ffmpeg` must be on `PATH`. Chat and Transcribe also ask `codex --version` once,
+and do without an answer.
+
+## What a bot writes
+
+- **Its run folder**, `borg_run_dir`: the session file, `data/` and `dls/`. The
+  launcher's default is `~/.local/state/borg/<bot>/`. Without the variable they stay
+  in the working folder. A session file is a login: keep the folder private, and out
+  of backups that leave the host. To move a bot, stop it, move its `.session` file,
+  and start it; two processes on one session break the login.
+- **State under `~/.borg`**, in one folder per purpose, since SQLite and atomic
+  writes need the whole folder:
+  - `llm_api_keys/`: users' API keys. Chat, Transcribe and Speech.
+  - `llm_chat_config/`: who may use what. Written by Chat, read by Transcribe.
+  - `llm_chat_media/`: files of guest messages, and lesson speech. Chat.
+  - `vertex_latest_models/`, `codex-pool/`, `chatgpt-plan/`: Chat and Transcribe.
+  - `llm_chat/`, `llm_chat_chats/`, `llm_chat_topics/`, `lesson-notes/`: Chat.
+  - `stt/`, `stt_preferences/`: Transcribe.
+  - `tts_bot/`, `tts_bot_preferences/`: Speech.
+  - `papersonegai/`: the papers bot, which `run_bot.py` keeps away from the API keys.
+- **Temporary files** in `TMPDIR` or `/tmp`.
+
+The files in the first four folders used to lie directly in `~/.borg`. An older file is
+used as long as the new one does not exist. To move one, stop every bot, move it
+with its `-wal` and `-shm` files, and start them again.
+
+For Redis without the admin password, see [redis.md](redis.md).

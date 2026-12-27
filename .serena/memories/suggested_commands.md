@@ -41,6 +41,7 @@ cd /path/to/betterborg && borg_session=session_llm_chat borg_plugin_path=llm_cha
 - `borg_log_chat`: Chat ID for log messages
 - `borgp`: SOCKS5 proxy port
 - `borg_brish_count`: Number of brish instances
+- `borg_run_dir`: Folder for the session file, `data/` and `dls/` (default: the working folder)
 
 ## System Requirements
 - Python 3.7.2+

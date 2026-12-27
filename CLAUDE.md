@@ -112,6 +112,7 @@ async def handler(event):
 - `borg_log_chat`: Chat ID for log messages
 - `borgp`: SOCKS5 proxy port
 - `borg_brish_count`: Number of brish instances
+- `borg_run_dir`: Folder for the session file, `data/` and `dls/` (default: the working folder); see `docs/bot_isolation.md`
 
 ### Plugin Loading and Hot Reload
 - Plugins are automatically loaded from the specified plugin directory

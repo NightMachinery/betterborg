@@ -291,6 +291,12 @@ first bot start creates the user and its secret file =~/.borg/redis-auth=,
 and the bots recreate the user whenever a Redis restart has forgotten it, so
 a fresh server needs no manual steps. See [[file:docs/redis.md][docs/redis.md]].
 
+** Running a bot with little access
+=python deployment/run_bot.py llm_chat= (or =stt=, =tts=, =papersonegai=) starts a
+bot with only the environment variables it needs and its own folder for the
+session and downloads. Which folders each bot writes, for a host that runs them
+as separate users, is in [[file:docs/bot_isolation.md][docs/bot_isolation.md]].
+
 ** all mentions
 =stdplugins/all.py= adds admin-only =.all=/=@all=, =.allf=/=@allf=, and
 =.allIDs=/=@allIDs= commands for mentioning or listing chat participants. These
@@ -357,7 +363,7 @@ requests move to the next account when one runs out. Every user can also link
 several ChatGPT accounts of their own in the same panel, which rotate the same
 way (see
 [[file:docs/codex_pool.md][docs/codex_pool.md]]). Access is configured in
-=~/.borg/llm_chat_config.json5= (or =LLM_CHAT_CONFIG_PATH=) using numeric
+=~/.borg/llm_chat_config/llm_chat_config.json5= (or =LLM_CHAT_CONFIG_PATH=) using numeric
 Telegram user IDs and the optional =MAGIC_ADMINS= sentinel. See
 [[file:docs/codex_models.md][docs/codex_models.md]] and
 [[file:docs/codex_caching.md][docs/codex_caching.md]].
