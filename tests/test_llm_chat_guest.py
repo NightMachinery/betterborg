@@ -281,6 +281,19 @@ class _GuestTestCase(unittest.TestCase):
 
 
 class AnswerTests(_GuestTestCase):
+    def test_a_caller_with_too_many_requests_running_is_told_so(self):
+        slots = plugin.request_limits.UserSlots(1)
+        with patch.object(plugin, "CHAT_SLOTS", slots):
+            slots.enter(CALLER)
+            self.run_query(_query(f"{BOT_USERNAME} hi"))
+            self.assertEqual(self.generate.await_count, 0)
+            self.assertIn("requests running", self.answers[-1].text)
+
+            slots.leave(CALLER)
+            self.run_query(_query(f"{BOT_USERNAME} hi again", query_id=2))
+            self.assertEqual(self.generate.await_count, 1)
+            self.assertEqual(slots.running(CALLER), 0)
+
     def test_a_human_guest_mention_can_reply_to_another_bots_message(self):
         query = _query(f"{BOT_USERNAME} summarize this", reference_text="A bot transcript")
         query.references[0]._sender = types.User(id=OTHER, first_name="Transcribe", bot=True)

@@ -167,7 +167,7 @@ def _current_task_shim():
 
 
 class ChatHandlerFallbackTests(unittest.TestCase):
-    def run_request(self, credentials, outcomes):
+    def run_request(self, credentials, outcomes, *, admin=False):
         event = SimpleNamespace(
             id=1,
             sender_id=USER_ID,
@@ -194,7 +194,7 @@ class ChatHandlerFallbackTests(unittest.TestCase):
                 )
             )
             stack.enter_context(
-                patch.object(plugin.util, "isAdmin", new=AsyncMock(return_value=False))
+                patch.object(plugin.util, "isAdmin", new=AsyncMock(return_value=admin))
             )
             stack.enter_context(
                 patch.object(plugin.llm_chat_config, "load_config", return_value=config)

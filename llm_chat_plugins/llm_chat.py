@@ -202,6 +202,7 @@ from uniborg.llm_models import DEFAULT_REASONING_EFFORT, ModelSpec
 
 # Redis utilities for smart context state persistence
 from uniborg import redis_util
+from uniborg import request_limits
 from uniborg import common_util
 from uniborg import topics
 from uniborg import codex_aliases
@@ -1267,6 +1268,19 @@ SMART_CONTEXT_STATE = {}
 # Track active LLM tasks by user_id for cancellation support
 ACTIVE_LLM_TASKS = {}
 _CHAT_REQUEST_TASK = ContextVar("chat_request_task", default=None)
+
+#: Limits for users who are no admins: the files one request may download, and
+#: their requests that run at a time.
+MEDIA_MAX_BYTES = 100 * request_limits.MB
+CHAT_SLOTS = request_limits.UserSlots(4)
+CHAT_SLOTS_TAKEN = (
+    f"You already have {CHAT_SLOTS.limit} requests running. Wait until one is "
+    "done, or stop them with /stop."
+)
+#: The `MediaBudget` of the request being built; None is without a limit.
+_MEDIA_BUDGET = ContextVar("media_budget", default=None)
+#: Larger files are downloaded again when needed, not kept in Redis.
+MEDIA_CACHE_MAX_BYTES = 20 * request_limits.MB
 
 
 @dataclass
@@ -5475,6 +5489,10 @@ def _plan_capabilities(
     return capabilities
 
 
+def _new_media_budget(*, admin_p: bool) -> Optional[request_limits.MediaBudget]:
+    return None if admin_p else request_limits.MediaBudget(MEDIA_MAX_BYTES)
+
+
 async def _get_and_cache_media_info(message, file_id, temp_dir):
     """
     Downloads media if not cached, determines its type, and caches it in a
@@ -5507,6 +5525,12 @@ async def _get_and_cache_media_info(message, file_id, temp_dir):
         return None, None, None, None
 
     # File not cached, download and process
+    budget = _MEDIA_BUDGET.get()
+    if budget is not None and not budget.take(message):
+        raise request_limits.MediaTooLarge(
+            size=budget.used + request_limits.media_size([message]),
+            limit=budget.limit,
+        )
     file_path_str = await message.download_media(file=temp_dir)
     if not file_path_str:
         return None, None, None, None
@@ -5631,13 +5655,14 @@ async def _get_and_cache_media_info(message, file_id, temp_dir):
             filename=file_path.name,
             mime_type=mime_type,
         )
-    await history_util.cache_file(
-        file_id,
-        data=info.data,
-        data_storage_type=info.storage_type,
-        filename=info.filename,
-        mime_type=info.mime_type,
-    )
+    if len(file_bytes) <= MEDIA_CACHE_MAX_BYTES:
+        await history_util.cache_file(
+            file_id,
+            data=info.data,
+            data_storage_type=info.storage_type,
+            filename=info.filename,
+            mime_type=info.mime_type,
+        )
     if _is_guest_media_key(file_id):
         #: A guest message cannot be downloaded again, and a reply may
         #: continue its exchange for days.
@@ -6221,10 +6246,32 @@ async def _process_media_file(
                 }
             return ProcessMediaResult(media_part=part, warnings=[])
 
+    except request_limits.MediaTooLarge as e:
+        return ProcessMediaResult(
+            media_part=None,
+            warnings=[
+                "Files were skipped: a request can use "
+                f"{e.limit // request_limits.MB} MB of them, the context included."
+            ],
+        )
     except Exception as e:
         print(f"Error processing media {file_id}: {e}")
         traceback.print_exc()
         return ProcessMediaResult(media_part=None, warnings=[])
+
+
+def _without_media_data(value):
+    """VALUE, a history or a part of one, with a note in place of file contents."""
+    if isinstance(value, dict):
+        return {key: _without_media_data(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_without_media_data(item) for item in value]
+    if isinstance(value, str) and value.startswith("data:"):
+        header, base64_p, data = value.partition(";base64,")
+        if base64_p:
+            size = len(data) * 3 // 4
+            return f"[{header.removeprefix('data:')}, {size} bytes, not logged]"
+    return value
 
 
 async def _log_conversation(
@@ -6253,7 +6300,7 @@ async def _log_conversation(
         prefs_json = json.dumps(prefs_dict, indent=2)
 
         # Add the final assistant response to messages for unified processing
-        messages_with_response = messages + [
+        messages_with_response = _without_media_data(messages) + [
             {"role": "assistant", "content": final_response}
         ]
 
@@ -6886,6 +6933,15 @@ async def _process_turns_to_history(
         message for message in message_list
         if not _is_provider_login_link(getattr(message, "raw_text", None))
     ]
+
+    budget = _MEDIA_BUDGET.get()
+    if budget is not None:
+        #: The files of the request itself come before those of its context.
+        for message in message_list:
+            if message.id == event.id or (
+                event.grouped_id and message.grouped_id == event.grouped_id
+            ):
+                budget.take(message)
 
     #: We do NOT include the system prompt if there are no messages to process.
     if not message_list:
@@ -14797,6 +14853,13 @@ async def handle_live_mode_message(event):
 
         elif event.audio or event.voice:
             # Audio message
+            try:
+                request_limits.check_media_size(
+                    [event], None if await util.isAdmin(event) else MEDIA_MAX_BYTES
+                )
+            except request_limits.MediaTooLarge as exc:
+                await event.reply(f"{BOT_META_INFO_PREFIX}{exc}")
+                return
             media_info = await event.download_media(bytes)
             if media_info:
                 # Save to temp file for processing
@@ -16194,10 +16257,15 @@ async def _chat_handler(
     else:
         placeholder_text = RESPONSE_PLACEHOLDER
 
-    import tempfile
+    slot_p = not user_is_admin
+    if slot_p and not CHAT_SLOTS.enter(user_id):
+        if group_id:
+            bot_util.PROCESSED_GROUP_IDS.discard(group_id)
+        await send_info_message(event, CHAT_SLOTS_TAKEN, parse_mode=None)
+        return
 
-    temp_dir = Path(tempfile.gettempdir()) / f"temp_llm_chat_{event.id}"
     response_message = None
+    temp_dir = Path(tempfile.gettempdir()) / f"temp_llm_chat_{event.id}"
     try:
         topic_prefixed = await _start_topic_title(
             event,
@@ -16215,6 +16283,7 @@ async def _chat_handler(
             await asyncio.sleep(0.1)  # Allow album messages to arrive
 
         async def build_history(key):
+            _MEDIA_BUDGET.set(_new_media_budget(admin_p=user_is_admin))
             return await build_conversation_history(
                 event,
                 context_mode_to_use,
@@ -16386,6 +16455,8 @@ async def _chat_handler(
             error_id_p=True,
         )
     finally:
+        if slot_p:
+            CHAT_SLOTS.leave(user_id)
         topic_titles.abandon_prefix(topic_prefixed)
         #: Whatever the draft last showed and nothing replaced, such as an
         #: error or a cancelled partial answer, is sent for real.
@@ -16851,6 +16922,7 @@ async def _run_guest_answer(
 
     async def build_history(api_key) -> _GuestHistory:
         """The history on API_KEY, which owns any media it uploads."""
+        _MEDIA_BUDGET.set(_new_media_budget(admin_p=await util.isAdmin(event)))
         restore_warnings = []
 
         async def media_part(key):
@@ -17076,6 +17148,20 @@ async def guest_chat_handler(query) -> None:
         await _guest_invite(query, explicit=explicit, policy=policy)
         return
 
+    slot_p = not await util.isAdmin(event)
+    if slot_p and not CHAT_SLOTS.enter(event.sender_id):
+        if explicit:
+            await _guest_note(query, CHAT_SLOTS_TAKEN)
+        return
+    try:
+        await _answer_guest(query, event, plan=plan)
+    finally:
+        if slot_p:
+            CHAT_SLOTS.leave(event.sender_id)
+
+
+async def _answer_guest(query, event, *, plan: GuestRequestPlan) -> None:
+    """Posts the placeholder of the one answer QUERY allows, then the answer."""
     try:
         inline_id = await tg_raw.answer_guest(
             borg,
