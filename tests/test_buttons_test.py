@@ -54,8 +54,6 @@ class OwnPressesTests(unittest.TestCase):
 
     def test_its_own_buttons_and_commands_reach_it(self):
         self.assertTrue(self.takes(b"zsh_0b5e"))
-        self.assertTrue(self.takes(b".z echo hi"))
-        self.assertTrue(self.takes(".Z ls\n-la".encode()))
         self.assertTrue(self.takes(b"jjson_0123456789abcdef0123456789abcdef"))
 
     def test_every_other_press_is_left_alone(self):
@@ -64,7 +62,8 @@ class OwnPressesTests(unittest.TestCase):
             b"shs:render:off",
             b"stream:private:drafts",
             b"Click me",
-            b".zz",
+            b".z echo hi",
+            ".Z ls\n-la".encode(),
             b"jjson_not-a-token",
             b"\xff\xfe",
             None,
@@ -119,10 +118,15 @@ class CustomDataTests(unittest.IsolatedAsyncioTestCase):
             await self.plugin.callback(event, callback_store=self.store)
             event.reply.assert_awaited_once_with(expected, parse_mode=None)
 
-    def test_inline_shell_data_keeps_its_existing_command_path(self):
-        for data in (".z printf sentinel", "zsh_0123"):
-            button = self.plugin.inline_button("Run", data, callback_store=self.store)
-            self.assertEqual(tg_compat.button_data(button), data.encode())
+    def test_a_shell_button_keeps_its_data(self):
+        button = self.plugin.inline_button("Run", "zsh_0123", callback_store=self.store)
+        self.assertEqual(tg_compat.button_data(button), b"zsh_0123")
+
+    def test_command_text_is_an_echo_like_any_other(self):
+        button = self.plugin.inline_button(
+            "Run", ".z printf sentinel", callback_store=self.store
+        )
+        self.assertTrue(tg_compat.button_data(button).startswith(b"jjson_"))
 
     def test_payload_limit_is_preserved(self):
         with self.assertRaises(ValueError):
@@ -137,6 +141,64 @@ class CustomDataTests(unittest.IsolatedAsyncioTestCase):
         await self.plugin.callback(event, callback_store=self.store)
         event.reply.assert_not_awaited()
         self.assertTrue(event.answer.await_args.kwargs["alert"])
+
+
+ADMIN = 101
+STRANGER = 555
+
+
+class ShellButtonTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.borg = _FakeBorg()
+        self.borg.get_messages = AsyncMock(return_value=SimpleNamespace(id=5))
+        self.plugin = _load_plugin(self.borg)
+
+    async def press(self, data, *, sender_id, jaction="toast"):
+        """Calls the handler directly, as if its filter had let DATA through."""
+        event = SimpleNamespace(
+            data=data,
+            sender_id=sender_id,
+            message_id=5,
+            #: One of `util.adminChats`: the chat must not vouch for the presser.
+            get_chat=AsyncMock(
+                return_value=SimpleNamespace(id=int(util.adminChats[0]))
+            ),
+            reply=AsyncMock(),
+            answer=AsyncMock(),
+        )
+        result = SimpleNamespace(iter0=lambda: iter(["out", jaction]))
+        by_id = lambda user_id: user_id == ADMIN
+        with (
+            patch.object(self.plugin.util, "is_admin_by_id", by_id),
+            patch.object(self.plugin, "z", return_value=result) as shell,
+        ):
+            await self.plugin.callback(event)
+        return event, shell
+
+    async def test_an_admins_press_runs_the_stored_command(self):
+        event, shell = await self.press(b"zsh_0123", sender_id=ADMIN)
+        shell.assert_called_once_with("jfromkey {key}")
+        event.answer.assert_any_await(message="out")
+
+    async def test_a_strangers_press_runs_nothing(self):
+        for sender_id in (STRANGER, None):
+            with self.subTest(sender_id=sender_id):
+                event, shell = await self.press(b"zsh_0123", sender_id=sender_id)
+                shell.assert_not_called()
+                event.answer.assert_awaited_once_with(
+                    self.plugin.ADMINS_ONLY, alert=True
+                )
+
+    async def test_data_no_button_has_runs_nothing(self):
+        for data in (b".z echo hi", b".Z ls", b"zsh_$(id)", b"jjson_zz", b"echo hi"):
+            with self.subTest(data=data):
+                _event, shell = await self.press(data, sender_id=STRANGER)
+                shell.assert_not_called()
+
+    async def test_command_text_never_runs_even_for_an_admin(self):
+        _event, shell = await self.press(b".z echo hi", sender_id=ADMIN)
+        for call in shell.call_args_list:
+            self.assertEqual(call.args, ("jfromkey {key}",))
 
 
 if __name__ == "__main__":

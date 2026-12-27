@@ -3,8 +3,8 @@ from telethon import events, TelegramClient
 from telethon.tl.custom import Button
 from uniborg.util import embed2, admin_cmd, discreet_send
 from uniborg.storage import UserStorage
-from uniborg import tg_compat
-from brish import z, zp, bsh, zq, CmdResult
+from uniborg import tg_compat, util
+from brish import z, zp
 from typing import Dict, Iterable
 import json
 import re
@@ -13,10 +13,12 @@ from uuid import uuid4
 borg: TelegramClient = borg
 
 
-p_zsh = re.compile(r"(?im)^\.z\s+((?:.|\n)*)$")
+SHELL_DATA_PREFIX = "zsh_"
 CUSTOM_DATA_PREFIX = "jjson_"
 p_custom = re.compile(r"^jjson_([0-9a-f]{32})$")
 _custom_store = None
+#: A toast for a press of a shell button by anyone but an admin.
+ADMINS_ONLY = "Only the bot's admins can do that."
 
 
 def custom_data_store():
@@ -34,7 +36,7 @@ def inline_button(label, data=None, *, callback_store=None):
     """
     button = Button.inline(label, data)
     payload = tg_compat.button_data(button).decode("utf-8")
-    if payload.startswith("zsh_") or p_zsh.match(payload):
+    if payload.startswith(SHELL_DATA_PREFIX):
         return button
     token = uuid4()
     store = callback_store if callback_store is not None else custom_data_store()
@@ -61,7 +63,7 @@ def is_own_data(data) -> bool:
         pl = data.decode("utf-8")
     except UnicodeDecodeError:
         return False
-    return pl.startswith("zsh_") or bool(p_zsh.match(pl) or p_custom.fullmatch(pl))
+    return pl.startswith(SHELL_DATA_PREFIX) or bool(p_custom.fullmatch(pl))
 
 
 @borg.on(events.CallbackQuery(data=is_own_data))
@@ -79,34 +81,31 @@ async def callback(
         await event.reply(payload, parse_mode=None)
         await event.answer()
         return
+    #: By the presser's id alone: the chat a button is in vouches for no one.
+    if not util.is_admin_by_id(event.sender_id):
+        await event.answer(ADMINS_ONLY, alert=True)
+        return
     # We can edit the event to edit the clicked message.
     chat = await event.get_chat()
-    pl = str(event.data, "utf-8")
     # embed2()
     msg = await borg.get_messages(chat, ids=event.message_id)
-    msg_id = event.message_id
 
     print(f"pl: {pl}")
     # await event.reply(f'pl: {pl}\n\n{event.__dict__}\n\n{event.query.__dict__}')
 
-    m_zsh = p_zsh.match(pl)
-    if pl.startswith("zsh_"):
-        key = create_key(pl)
-        results = list(
-            z("""jfromkey {key}""").iter0()
-        )  # TODO inject data from event, e.g., the sender's name
-        out = results[0]  # contains both stdout and stderr
-        jaction = results[1]
-        if jaction == "edit":
-            # await event.edit(out) # this loses the buttons
-            await msg.edit(out)
-        elif jaction == "toast":
-            await event.answer(message=out)
-        else:
-            await discreet_send(event, out, msg)
-    elif m_zsh:
-        res: CmdResult = z(m_zsh.group(1))
-        await discreet_send(event, res.outerr, msg)
+    key = create_key(pl)
+    results = list(
+        z("""jfromkey {key}""").iter0()
+    )  # TODO inject data from event, e.g., the sender's name
+    out = results[0]  # contains both stdout and stderr
+    jaction = results[1]
+    if jaction == "edit":
+        # await event.edit(out) # this loses the buttons
+        await msg.edit(out)
+    elif jaction == "toast":
+        await event.answer(message=out)
+    else:
+        await discreet_send(event, out, msg)
     await event.answer()  # does nothing if we answered before
 
 
@@ -150,7 +149,7 @@ async def send_json(
                         jaction = btn.get("jaction", "reply")
 
                         uid = uuid4()
-                        pl = f"zsh_{uid}"
+                        pl = f"{SHELL_DATA_PREFIX}{uid}"
                         key = create_key(pl)
                         zp(
                             "reval-ec jtokey {key} {cmd} {json_pl} {btn_json} {jdata} {jaction}"

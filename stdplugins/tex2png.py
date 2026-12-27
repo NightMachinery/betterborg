@@ -7,7 +7,10 @@ from brish import zs
 
 @borg.on(events.NewMessage(pattern=r"^\.tex\s+(.+)$"))
 async def _(event):
-    if event.message.forward == None and event.sender:
+    if not (await util.isAdmin(event) and event.message.forward == None):
+        return
+
+    if event.sender:
         tex = event.pattern_match.group(1)
         if not tex:
             return

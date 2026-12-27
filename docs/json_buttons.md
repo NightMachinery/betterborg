@@ -21,7 +21,7 @@ Stop and settings buttons. Re-send older `.jjson` messages whose custom
 buttons predate this token format. A missing saved payload gets an
 "unavailable" alert.
 
-Inline data starting with `.z CMD` or `zsh_` keeps the existing shell-button
-behavior. `buttons_zsh` also keeps its command, caption and reply/edit/toast
-actions. Ordinary custom payloads, even text matching another plugin's
-callback data, are echoed by their token and do not execute that action.
+`buttons_zsh` makes buttons that run a command stored with the button, with a
+caption and a reply, edit or toast action. Only the bot's admins can press
+them, checked by user id. Every other payload is text: it is echoed by its
+token and never runs, even when it matches another plugin's callback data.
