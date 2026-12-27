@@ -617,7 +617,9 @@ class QuotaPanelTests(unittest.TestCase):
 
 
 class QuotaCallbackTests(unittest.TestCase):
-    def press(self, data, *, sender_id=123, keys=("gemini",)):
+    def press(
+        self, data, *, sender_id=123, keys=("gemini",), codex=True, fallback=None
+    ):
         event = SimpleNamespace(
             data=data.encode("utf-8"),
             sender_id=sender_id,
@@ -637,6 +639,13 @@ class QuotaCallbackTests(unittest.TestCase):
             )
             enter(
                 patch.object(
+                    plugin.llm_chat_config,
+                    "can_use_codex",
+                    new=AsyncMock(return_value=codex),
+                )
+            )
+            self.fetched = enter(
+                patch.object(
                     plugin.codex_util,
                     "fetch_codex_usage",
                     new=AsyncMock(return_value=None),
@@ -644,7 +653,9 @@ class QuotaCallbackTests(unittest.TestCase):
             )
             enter(
                 patch.object(
-                    plugin.user_manager, "get_codex_quota_fallback", return_value=None
+                    plugin.user_manager,
+                    "get_codex_quota_fallback",
+                    return_value=fallback,
                 )
             )
             armed = enter(patch.object(plugin.user_manager, "set_codex_quota_fallback"))
@@ -667,6 +678,28 @@ class QuotaCallbackTests(unittest.TestCase):
         event, armed, _ = self.press(f"cq:s:123:g:{self._future()}", sender_id=999)
         armed.assert_not_called()
         self.assertIn("another user", event.answer.await_args.args[0])
+
+    def test_the_panel_is_only_for_people_with_codex_access(self):
+        for data in ("cq:u:123", f"cq:s:123:g:{self._future()}", "cq:r:123:9"):
+            event, armed, cleared = self.press(data, codex=False)
+            armed.assert_not_called()
+            cleared.assert_not_called()
+            self.fetched.assert_not_awaited()
+            event.edit.assert_not_awaited()
+            self.assertEqual(
+                event.answer.await_args.args[0], plugin.CODEX_ACCESS_DENIED
+            )
+
+    def test_an_armed_stand_in_can_be_cancelled_without_access(self):
+        _, _, cleared = self.press(
+            "cq:u:123",
+            codex=False,
+            fallback=plugin.CodexQuotaFallback(
+                model=GEMINI_HELIUM,
+                until=datetime.now(timezone.utc) + timedelta(days=1),
+            ),
+        )
+        cleared.assert_called_once_with(123)
 
     def test_expired_window_is_refused(self):
         past = int((datetime.now(timezone.utc) - timedelta(days=1)).timestamp())

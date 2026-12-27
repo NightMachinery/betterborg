@@ -11825,17 +11825,24 @@ def _apply_codex_quota_choice(user_id: int, *, key: str, deadline=None) -> str:
     return f"Using {_model_display_name(model)} until {_format_local(deadline)}"
 
 
+async def _may_see_codex_status(event) -> bool:
+    """Whether the sender may see the allowances and use the stand-in controls.
+
+    An armed stand-in always opens, even for someone who has since lost Codex
+    access, or they could never cancel it.
+    """
+    if user_manager.get_codex_quota_fallback(event.sender_id) is not None:
+        return True
+    return await llm_chat_config.can_use_codex(event, llm_chat_config.load_config())
+
+
 async def codex_status_handler(event):
     """Show Codex allowances and the temporary stand-in controls."""
     user_id = event.sender_id
+    if not await _may_see_codex_status(event):
+        await send_info_message(event, CODEX_ACCESS_DENIED)
+        return
     fallback = user_manager.get_codex_quota_fallback(user_id)
-    if fallback is None:
-        #: An armed stand-in always opens, even for someone who has since lost
-        #: Codex access, or they could never cancel it.
-        config = llm_chat_config.load_config()
-        if not await llm_chat_config.can_use_codex(event, config):
-            await send_info_message(event, CODEX_ACCESS_DENIED)
-            return
 
     usage = await codex_util.fetch_codex_usage()
     panel = _codex_quota_panel(
@@ -13185,6 +13192,9 @@ async def callback_handler(event):
             return
         if int(parts[2]) != user_id:
             await event.answer("This panel belongs to another user.", alert=True)
+            return
+        if not await _may_see_codex_status(event):
+            await event.answer(CODEX_ACCESS_DENIED, alert=True)
             return
 
         action = parts[1]
