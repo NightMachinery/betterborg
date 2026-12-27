@@ -1,8 +1,8 @@
 """Shared API keys, and the order in which each user's keys are tried.
 
 A user can share one of their own API keys with another user without revealing
-it: the recipient's requests are made with the owner's current key, and the
-owner can revoke the share at any time. A bot admin can also share their OpenAI
+it: once the recipient turns the share on, their requests are made with the
+owner's current key. The owner can revoke the share at any time. A bot admin can also share their OpenAI
 key with everyone who may use Codex (the admin share).
 
 For each service, a user's **credential chain** is every key they may use, in
@@ -104,7 +104,11 @@ def _share(row) -> KeyShare:
 
 
 def share_key(*, owner_id: int, recipient_id: int, service: str) -> bool:
-    """Share OWNER_ID's SERVICE key with RECIPIENT_ID. False if already shared."""
+    """Share OWNER_ID's SERVICE key with RECIPIENT_ID. False if already shared.
+
+    A new share is off in the recipient's chain: requests on it run on the
+    owner's account, so the recipient decides (`set_source_enabled`).
+    """
     if owner_id == recipient_id:
         raise ValueError("A key cannot be shared with its owner.")
     session = _session()
@@ -119,6 +123,14 @@ def share_key(*, owner_id: int, recipient_id: int, service: str) -> bool:
                 service=service,
                 created_at=datetime.now(timezone.utc),
             )
+        )
+        #: In the same transaction, so that no request sees the share enabled.
+        order = _order_of(session.get(KeyOrderRecord, (recipient_id, service)))
+        _put_key_order(
+            session,
+            user_id=recipient_id,
+            service=service,
+            order=order.with_enabled(token_for(SHARE, owner_id), enabled=False),
         )
         session.commit()
         return True
@@ -270,6 +282,10 @@ class KeyOrder:
     order: Tuple[str, ...] = ()
     disabled: Tuple[str, ...] = ()
 
+    def with_enabled(self, token: str, *, enabled: bool) -> "KeyOrder":
+        disabled = tuple(t for t in self.disabled if t != token)
+        return KeyOrder(self.order, disabled if enabled else (*disabled, token))
+
 
 def key_order(*, user_id: int, service: str) -> KeyOrder:
     session = _session()
@@ -277,6 +293,10 @@ def key_order(*, user_id: int, service: str) -> KeyOrder:
         row = session.get(KeyOrderRecord, (user_id, service))
     finally:
         session.close()
+    return _order_of(row)
+
+
+def _order_of(row: Optional[KeyOrderRecord]) -> KeyOrder:
     if row is None:
         return KeyOrder()
     try:
@@ -289,15 +309,19 @@ def key_order(*, user_id: int, service: str) -> KeyOrder:
         return KeyOrder()
 
 
-def _save_key_order(*, user_id: int, service: str, order: KeyOrder) -> None:
+def _put_key_order(session, *, user_id: int, service: str, order: KeyOrder) -> None:
     data = json.dumps({"order": list(order.order), "disabled": list(order.disabled)})
+    row = session.get(KeyOrderRecord, (user_id, service))
+    if row is None:
+        session.add(KeyOrderRecord(user_id=user_id, service=service, data=data))
+    else:
+        row.data = data
+
+
+def _save_key_order(*, user_id: int, service: str, order: KeyOrder) -> None:
     session = _session()
     try:
-        row = session.get(KeyOrderRecord, (user_id, service))
-        if row is None:
-            session.add(KeyOrderRecord(user_id=user_id, service=service, data=data))
-        else:
-            row.data = data
+        _put_key_order(session, user_id=user_id, service=service, order=order)
         session.commit()
     except:
         session.rollback()
@@ -436,21 +460,27 @@ def move_source(
     )
 
 
-def toggle_source(*, user_id: int, service: str, token: str) -> bool:
-    """Disable an enabled source or enable a disabled one; returns enabled."""
+def set_source_enabled(
+    *, user_id: int, service: str, token: str, enabled: bool
+) -> None:
     previous = key_order(user_id=user_id, service=service)
-    disabled = list(previous.disabled)
-    if token in disabled:
-        disabled.remove(token)
-        enabled = True
-    else:
-        disabled.append(token)
-        enabled = False
     _save_key_order(
         user_id=user_id,
         service=service,
-        order=KeyOrder(previous.order, tuple(disabled)),
+        order=previous.with_enabled(token, enabled=enabled),
     )
+
+
+def share_enabled(*, owner_id: int, recipient_id: int, service: str) -> bool:
+    """Whether the recipient lets their requests use the share."""
+    disabled = key_order(user_id=recipient_id, service=service).disabled
+    return token_for(SHARE, owner_id) not in disabled
+
+
+def toggle_source(*, user_id: int, service: str, token: str) -> bool:
+    """Disable an enabled source or enable a disabled one; returns enabled."""
+    enabled = token in key_order(user_id=user_id, service=service).disabled
+    set_source_enabled(user_id=user_id, service=service, token=token, enabled=enabled)
     return enabled
 
 

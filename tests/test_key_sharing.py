@@ -3,6 +3,7 @@
 The tests run on the temporary database conftest points `borg_llm_db_path` at.
 """
 
+from datetime import datetime, timezone
 import itertools
 import unittest
 
@@ -21,6 +22,20 @@ def _set_key(user_id: int, service: str, key: str) -> None:
     llm_db.set_api_key(user_id=user_id, service=service, key=key)
 
 
+def _share(owner_id: int, recipient_id: int, *, service: str) -> bool:
+    """Shares a key and lets the recipient accept it."""
+    created = ks.share_key(
+        owner_id=owner_id, recipient_id=recipient_id, service=service
+    )
+    ks.set_source_enabled(
+        user_id=recipient_id,
+        service=service,
+        token=ks.token_for(ks.SHARE, owner_id),
+        enabled=True,
+    )
+    return created
+
+
 def _tokens(chain):
     return [credential.token for credential in chain]
 
@@ -36,8 +51,8 @@ class ChainTests(unittest.TestCase):
         _set_key(self.me, "openai", "sk-me")
         _set_key(self.alice, "openai", "sk-alice")
         _set_key(self.bob, "openai", "sk-bob")
-        ks.share_key(owner_id=self.alice, recipient_id=self.me, service="openai")
-        ks.share_key(owner_id=self.bob, recipient_id=self.me, service="openai")
+        _share(self.alice, self.me, service="openai")
+        _share(self.bob, self.me, service="openai")
 
         chain = self.chain()
         self.assertEqual([c.api_key for c in chain], ["sk-me", "sk-alice", "sk-bob"])
@@ -46,7 +61,7 @@ class ChainTests(unittest.TestCase):
 
     def test_a_share_follows_the_owners_current_key_and_ends_on_revoke(self):
         _set_key(self.alice, "gemini", "AQ.old")
-        ks.share_key(owner_id=self.alice, recipient_id=self.me, service="gemini")
+        _share(self.alice, self.me, service="gemini")
         _set_key(self.alice, "gemini", "AQ.new")
         self.assertEqual([c.api_key for c in self.chain("gemini")], ["AQ.new"])
 
@@ -55,8 +70,50 @@ class ChainTests(unittest.TestCase):
         )
         self.assertEqual(self.chain("gemini"), [])
 
-    def test_an_owner_without_a_key_is_listed_but_not_tried(self):
+    def test_a_new_share_waits_for_the_recipient(self):
+        _set_key(self.alice, "openai", "sk-alice")
+        share = dict(owner_id=self.alice, recipient_id=self.me, service="openai")
+        self.assertTrue(ks.share_key(**share))
+        self.assertEqual(self.chain(), [])
+        self.assertFalse(ks.share_enabled(**share))
+        self.assertEqual(
+            [s.enabled for s in ks.sources(self.me, "openai", codex_access=False)],
+            [True, False],
+        )
+
+        _share(self.alice, self.me, service="openai")
+        self.assertEqual(_tokens(self.chain()), [f"share:{self.alice}"])
+        self.assertTrue(ks.share_enabled(**share))
+
+        #: Sharing again asks again.
+        ks.revoke_share(**share)
+        ks.share_key(**share)
+        self.assertEqual(self.chain(), [])
+
+    def test_a_new_share_keeps_the_recipients_other_choices(self):
+        ks.toggle_source(user_id=self.me, service="openai", token="own")
         ks.share_key(owner_id=self.alice, recipient_id=self.me, service="openai")
+        self.assertEqual(
+            ks.key_order(user_id=self.me, service="openai").disabled,
+            ("own", f"share:{self.alice}"),
+        )
+
+    def test_a_share_from_before_the_question_stays_in_use(self):
+        _set_key(self.alice, "openai", "sk-alice")
+        with ks._session() as session:
+            session.add(
+                ks.KeyShareRecord(
+                    owner_id=self.alice,
+                    recipient_id=self.me,
+                    service="openai",
+                    created_at=datetime.now(timezone.utc),
+                )
+            )
+            session.commit()
+        self.assertEqual(_tokens(self.chain()), [f"share:{self.alice}"])
+
+    def test_an_owner_without_a_key_is_listed_but_not_tried(self):
+        _share(self.alice, self.me, service="openai")
         self.assertEqual(self.chain(), [])
         found = ks.sources(self.me, "openai", codex_access=False)
         self.assertEqual([s.token for s in found], ["own", f"share:{self.alice}"])
@@ -65,17 +122,13 @@ class ChainTests(unittest.TestCase):
     def test_sharing_with_yourself_is_refused_and_duplicates_are_noops(self):
         with self.assertRaises(ValueError):
             ks.share_key(owner_id=self.me, recipient_id=self.me, service="openai")
-        self.assertTrue(
-            ks.share_key(owner_id=self.alice, recipient_id=self.me, service="openai")
-        )
-        self.assertFalse(
-            ks.share_key(owner_id=self.alice, recipient_id=self.me, service="openai")
-        )
+        self.assertTrue(_share(self.alice, self.me, service="openai"))
+        self.assertFalse(_share(self.alice, self.me, service="openai"))
 
     def test_reordering_and_disabling(self):
         _set_key(self.me, "openai", "sk-me")
         _set_key(self.alice, "openai", "sk-alice")
-        ks.share_key(owner_id=self.alice, recipient_id=self.me, service="openai")
+        _share(self.alice, self.me, service="openai")
         current = [s.token for s in ks.sources(self.me, "openai", codex_access=False)]
 
         ks.move_source(
@@ -103,12 +156,12 @@ class ChainTests(unittest.TestCase):
         _set_key(self.me, "openai", "sk-me")
         _set_key(self.alice, "openai", "sk-alice")
         _set_key(self.bob, "openai", "sk-bob")
-        ks.share_key(owner_id=self.alice, recipient_id=self.me, service="openai")
+        _share(self.alice, self.me, service="openai")
         current = [s.token for s in ks.sources(self.me, "openai", codex_access=False)]
         ks.move_source(
             user_id=self.me, service="openai", token="own", delta=1, current=current
         )
-        ks.share_key(owner_id=self.bob, recipient_id=self.me, service="openai")
+        _share(self.bob, self.me, service="openai")
         self.assertEqual(
             _tokens(self.chain()), [f"share:{self.alice}", "own", f"share:{self.bob}"]
         )
@@ -116,7 +169,7 @@ class ChainTests(unittest.TestCase):
     def test_the_same_key_is_tried_once(self):
         _set_key(self.me, "openai", "sk-same")
         _set_key(self.alice, "openai", "sk-same")
-        ks.share_key(owner_id=self.alice, recipient_id=self.me, service="openai")
+        _share(self.alice, self.me, service="openai")
         self.assertEqual(_tokens(self.chain()), ["own"])
 
     def test_the_own_key_lookup_is_injectable(self):

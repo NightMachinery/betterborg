@@ -7887,9 +7887,18 @@ async def start_handler(event):
             parse_mode=None,
         )
         return
-    if get_effective_api_key(user_id, provider):
+    credentials = _credential_chain(user_id, provider)
+    if credentials:
+        first, label = credentials[0], gemini_providers.LABELS[provider]
+        if first.kind == key_sharing.OWN:
+            state = f"Your {label} API key is configured."
+        else:
+            state = (
+                f"Your {label} requests use {_credential_label(first)}, and run "
+                "on that account. /keys turns it off."
+            )
         await event.reply(
-            f"{BOT_META_INFO_PREFIX}Welcome back! Your {gemini_providers.LABELS[provider]} API key is configured. You can start chatting with me.\n\n"
+            f"{BOT_META_INFO_PREFIX}Welcome back! {state} You can start chatting with me.\n\n"
             "Use /help to see all available commands."
         )
     else:
@@ -9555,7 +9564,8 @@ async def _test_chatgpt_default(event, strings):
 
 
 # --- Key sharing and order (/keys, /shareKey) ---
-#: Pending /shareKey confirmations: {(owner_id, token): {"service", "recipient_id"}}.
+#: Pending /shareKey confirmations:
+#: {(owner_id, token): {"service", "recipient_id", "name"}}.
 KEY_SHARE_PENDING: dict = {}
 KEY_SHARE_USAGE = (
     "Usage: `/shareKey <service> <user-id or @username>`, for example "
@@ -9650,13 +9660,13 @@ def _keys_panel(target_id: int, *, viewer_id: int):
             )
             lines.append(
                 f"• {_service_name(share.service)} → "
-                f"{_user_display_name(share.recipient_id)} ({share.recipient_id})"
+                f"{_share_recipient_name(share)} ({share.recipient_id})"
                 + (f", since {since}" if since else "")
             )
             buttons.append(
                 tg_compat.callback_button(
                     f"✖ {_service_name(share.service)} → "
-                    f"{_truncate_utf16(_user_display_name(share.recipient_id), 20)}",
+                    f"{_truncate_utf16(_share_recipient_name(share), 20)}",
                     data=(
                         f"{KEYS_CALLBACK_PREFIX}r:{target_id}:{share.service}:"
                         f"{share.recipient_id}"
@@ -9856,12 +9866,7 @@ async def _resolve_share_target(value: str):
             return None, None, "Name the user by numeric ID or @username."
         if not 0 < user_id <= TELEGRAM_SIGNED_ID_MAX:
             return None, None, "The numeric user ID is outside Telegram's range."
-        try:
-            entity = await borg.get_entity(user_id)
-        except Exception:
-            entity = None
-        if entity is not None and not isinstance(entity, User):
-            return None, None, "That ID belongs to a group or channel, not a user."
+        #: No lookup: an id must not reveal who the bot knows, or their name.
     if BOT_ID is not None and user_id == BOT_ID:
         return None, None, "The bot itself cannot use your key."
     if entity is not None and getattr(entity, "bot", False):
@@ -9916,21 +9921,22 @@ async def share_key_handler(event):
     if recipient_id == owner_id:
         await send_info_message(event, "That is you.", parse_mode=None)
         return
-    token = secrets.token_hex(4)
-    KEY_SHARE_PENDING[(owner_id, token)] = {
-        "service": service,
-        "recipient_id": recipient_id,
-    }
     name = (
         _markup_free(_codex_user_name(recipient_id, entity))
         if entity
         else f"user {recipient_id}"
     )
+    token = secrets.token_hex(4)
+    KEY_SHARE_PENDING[(owner_id, token)] = {
+        "service": service,
+        "recipient_id": recipient_id,
+        "name": name,
+    }
     await send_info_message(
         event,
         f"Share your **{_service_name(service)}** key with **{name}** "
-        f"({recipient_id})?\n\nTheir requests will use it, billed to you, but "
-        "they never see the key. You see their approximate usage in /keys, and "
+        f"({recipient_id})?\n\nOnce they accept, their requests can use it, billed "
+        "to you, but they never see the key. You see their approximate usage in /keys, and "
         "can stop sharing there at any time.",
         parse_mode="md",
         buttons=[
@@ -9946,8 +9952,19 @@ async def share_key_handler(event):
     )
 
 
-async def _notify_key_recipient(recipient_id: int, text: str, *, buttons=None) -> None:
-    """Tell RECIPIENT_ID; a user who never started the bot cannot be told."""
+def _share_recipient_name(share: key_sharing.KeyShare) -> str:
+    """The recipient as the owner may see them: by name once they use the key."""
+    if key_sharing.share_enabled(
+        owner_id=share.owner_id,
+        recipient_id=share.recipient_id,
+        service=share.service,
+    ):
+        return _user_display_name(share.recipient_id)
+    return f"user {share.recipient_id}"
+
+
+async def _notify_key_recipient(recipient_id: int, text: str, *, buttons=None) -> bool:
+    """Tell RECIPIENT_ID; False for a user the bot cannot write to."""
     try:
         await borg.send_message(
             recipient_id,
@@ -9957,6 +9974,8 @@ async def _notify_key_recipient(recipient_id: int, text: str, *, buttons=None) -
         )
     except Exception as exc:
         logger.info(f"Could not notify key-share recipient {recipient_id}: {exc}")
+        return False
+    return True
 
 
 async def _edit_keys_message(event, text: str, buttons) -> None:
@@ -9987,33 +10006,49 @@ async def _keys_press_handler(event, data: str):
         if not llm_db.get_api_key(user_id=event.sender_id, service=service):
             await event.answer("You no longer have that key.", alert=True)
             return
-        key_sharing.share_key(
+        if not key_sharing.share_key(
             owner_id=event.sender_id, recipient_id=recipient_id, service=service
+        ):
+            await event.edit(
+                f"{BOT_META_INFO_PREFIX}You already share this key with them. "
+                "Manage it in /keys.",
+                buttons=None,
+                parse_mode=None,
+            )
+            return
+        source_data = f"{recipient_id}:{service}:" + _source_code(
+            key_sharing.token_for(key_sharing.SHARE, event.sender_id)
         )
-        await event.edit(
-            f"{BOT_META_INFO_PREFIX}Your {_service_name(service)} key is now shared "
-            f"with {_user_display_name(recipient_id)}. Manage it in /keys.",
-            buttons=None,
-            parse_mode=None,
-        )
-        await _notify_key_recipient(
+        told = await _notify_key_recipient(
             recipient_id,
-            f"{_user_display_name(event.sender_id)} shared their "
-            f"{_service_name(service)} API key with you. Your requests can use it "
-            "without you seeing it; /keys shows where it sits among your keys.\n\n"
-            "Requests on it run on their account, so its provider's logs, if "
-            "they keep any, are theirs to read. Turn it off if you prefer.",
+            f"{_user_display_name(event.sender_id)} ({event.sender_id}) offers you "
+            f"their {_service_name(service)} API key. If you accept, your requests "
+            "can use it without you seeing it; /keys shows where it sits among "
+            "your keys.\n\n"
+            "Requests on it, with your messages and files, run on their account, "
+            "so they may be able to read them there. Accept only from someone you "
+            "trust. Until then the key is not used.",
             buttons=[
                 [
                     tg_compat.callback_button(
-                        "Don't use this key",
-                        data=(
-                            f"{KEYS_CALLBACK_PREFIX}d:{recipient_id}:{service}:"
-                            f"{_source_code(key_sharing.token_for(key_sharing.SHARE, event.sender_id))}"
-                        ),
+                        label, data=f"{KEYS_CALLBACK_PREFIX}{code}:{source_data}"
                     )
                 ]
+                for label, code in (("Use this key", "u"), ("Don't use this key", "d"))
             ],
+        )
+        await event.edit(
+            f"{BOT_META_INFO_PREFIX}Your {_service_name(service)} key is offered to "
+            f"{pending['name']}. "
+            + (
+                "They use it once they accept."
+                if told
+                else "I could not tell them: they have to start this bot first, "
+                "and can then turn the key on in /keys."
+            )
+            + " Manage it in /keys.",
+            buttons=None,
+            parse_mode=None,
         )
         return
     try:
@@ -10033,13 +10068,13 @@ async def _keys_press_handler(event, data: str):
         await _edit_keys_message(event, text, buttons)
         await event.answer()
         return
-    if action in ("o", "m", "t", "d") and len(parts) >= 3:
+    if action in ("o", "m", "t", "d", "u") and len(parts) >= 3:
         service = parts[2]
         if service not in llm_db.API_KEY_CONFIG:
             await event.answer("Unknown service.", alert=True)
             return
         found = _key_sources(target_id, service)
-        if action in ("m", "t", "d"):
+        if action in ("m", "t", "d", "u"):
             source = _source_by_code(found, parts[3]) if len(parts) >= 4 else None
             delta = parts[4] if len(parts) == 5 else None
             if source is None or (action == "m" and delta not in ("-1", "1")):
@@ -10053,9 +10088,16 @@ async def _keys_press_handler(event, data: str):
                     delta=int(delta),
                     current=[item.token for item in found],
                 )
-            elif action == "t" or source.enabled:
+            elif action == "t":
                 key_sharing.toggle_source(
                     user_id=target_id, service=service, token=source.token
+                )
+            else:
+                key_sharing.set_source_enabled(
+                    user_id=target_id,
+                    service=service,
+                    token=source.token,
+                    enabled=action == "u",
                 )
         text, buttons = _key_order_panel(target_id, service, viewer_id=event.sender_id)
         await _edit_keys_message(event, text, buttons)
@@ -10084,8 +10126,14 @@ async def _keys_press_handler(event, data: str):
         return
     if action == "r" and len(parts) == 4 and parts[3].isdigit():
         service, recipient_id = parts[2], int(parts[3])
-        if key_sharing.revoke_share(
+        in_use = key_sharing.share_enabled(
             owner_id=target_id, recipient_id=recipient_id, service=service
+        )
+        if (
+            key_sharing.revoke_share(
+                owner_id=target_id, recipient_id=recipient_id, service=service
+            )
+            and in_use
         ):
             await _notify_key_recipient(
                 recipient_id,

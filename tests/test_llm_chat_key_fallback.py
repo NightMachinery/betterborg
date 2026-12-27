@@ -1,6 +1,7 @@
 """Moving a request down the user's credential chain when a key fails."""
 
 import asyncio
+import logging
 import builtins
 import importlib
 import unittest
@@ -275,6 +276,12 @@ class KeysPanelTests(unittest.TestCase):
         key_sharing.share_key(
             owner_id=self.owner, recipient_id=self.user, service="openai"
         )
+        key_sharing.set_source_enabled(
+            user_id=self.user,
+            service="openai",
+            token=f"share:{self.owner}",
+            enabled=True,
+        )
         stack = ExitStack()
         self.addCleanup(stack.close)
         stack.enter_context(
@@ -346,6 +353,12 @@ class KeyPressTests(unittest.TestCase):
         key_sharing.share_key(
             owner_id=self.owner, recipient_id=self.user, service="openai"
         )
+        key_sharing.set_source_enabled(
+            user_id=self.user,
+            service="openai",
+            token=f"share:{self.owner}",
+            enabled=True,
+        )
         stack = ExitStack()
         self.addCleanup(stack.close)
         stack.enter_context(
@@ -355,9 +368,9 @@ class KeyPressTests(unittest.TestCase):
             patch.object(plugin, "_user_display_name", return_value="U")
         )
 
-    def press(self, data):
+    def press(self, data, *, sender_id=None):
         event = SimpleNamespace(
-            sender_id=self.user, answer=AsyncMock(), edit=AsyncMock()
+            sender_id=sender_id or self.user, answer=AsyncMock(), edit=AsyncMock()
         )
         asyncio.run(plugin._keys_press_handler(event, data))
         return event
@@ -387,10 +400,131 @@ class KeyPressTests(unittest.TestCase):
             self.press(f"d:{self.user}:openai:s{self.owner}")
         self.assertEqual(self.tokens(), ["own"])
 
+    def test_accepting_a_share_turns_it_on(self):
+        self.press(f"d:{self.user}:openai:s{self.owner}")
+        for _ in range(2):
+            self.press(f"u:{self.user}:openai:s{self.owner}")
+        self.assertEqual(self.tokens(), ["own", f"share:{self.owner}"])
+
+    def test_only_the_recipient_can_accept(self):
+        self.press(f"d:{self.user}:openai:s{self.owner}")
+        with patch.object(plugin, "_codex_users_admin", AsyncMock(return_value=False)):
+            event = self.press(
+                f"u:{self.user}:openai:s{self.owner}", sender_id=self.owner
+            )
+        self.assertTrue(event.answer.await_args.kwargs["alert"])
+        self.assertEqual(self.tokens(), ["own"])
+
     def test_names_lose_markdown(self):
         self.assertEqual(
             plugin._markup_free("[click](http://x) *a*"), "clickhttp://x a"
         )
+
+
+class ShareOfferTests(unittest.TestCase):
+    """/shareKey: the recipient decides, and an id does not reveal a name."""
+
+    def setUp(self):
+        self.owner, self.recipient = 999000780, 999000781
+        plugin.llm_db.set_api_key(user_id=self.owner, service="gemini", key="AQ.o")
+        self.borg = SimpleNamespace(
+            get_entity=AsyncMock(side_effect=AssertionError), send_message=AsyncMock()
+        )
+        self.info = AsyncMock()
+        for target, name, value in (
+            (plugin, "borg", self.borg),
+            (plugin, "send_info_message", self.info),
+            (plugin, "logger", logging.getLogger("test.share")),
+            (plugin, "BOT_ID", 1),
+            (plugin, "_roster_codex_access", lambda user_id: False),
+            (plugin, "_user_display_name", lambda user_id: f"Name{user_id}"),
+        ):
+            patcher = patch.object(target, name, value, create=True)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.addCleanup(
+            key_sharing.revoke_share,
+            owner_id=self.owner,
+            recipient_id=self.recipient,
+            service="gemini",
+        )
+
+    def offer(self):
+        """Sends the command and presses Share; returns the edited text."""
+        groups = {1: "gemini", 2: str(self.recipient)}
+        event = SimpleNamespace(
+            sender_id=self.owner,
+            pattern_match=SimpleNamespace(group=groups.__getitem__),
+            answer=AsyncMock(),
+            edit=AsyncMock(),
+        )
+        asyncio.run(plugin.share_key_handler(event))
+        ((_, token),) = [k for k in plugin.KEY_SHARE_PENDING if k[0] == self.owner]
+        asyncio.run(plugin._keys_press_handler(event, f"s:{token}"))
+        return event.edit.await_args.args[0]
+
+    def chain(self):
+        return plugin._credential_chain(self.recipient, "gemini")
+
+    def test_the_key_is_unused_until_the_recipient_accepts(self):
+        self.assertIn("once they accept", self.offer())
+        self.assertEqual(self.chain(), [])
+        (accept,), (decline,) = self.borg.send_message.await_args.kwargs["buttons"]
+        self.assertIn("Use this key", plugin.tg_compat.button_text(accept))
+        data = f"u:{self.recipient}:gemini:s{self.owner}"
+        self.assertIn(data.encode(), bytes(accept))
+        event = SimpleNamespace(
+            sender_id=self.recipient, answer=AsyncMock(), edit=AsyncMock()
+        )
+        asyncio.run(plugin._keys_press_handler(event, data))
+        self.assertEqual([c.owner_id for c in self.chain()], [self.owner])
+
+    def test_the_owner_learns_when_the_recipient_cannot_be_told(self):
+        self.borg.send_message.side_effect = RuntimeError("no such chat")
+        self.assertIn("could not tell them", self.offer())
+        self.assertEqual(self.chain(), [])
+
+    def test_an_id_shows_no_name_before_the_recipient_accepts(self):
+        name = f"Name{self.recipient}"
+        shown = [self.offer()] + [str(call) for call in self.info.await_args_list]
+        shown.append(plugin._keys_panel(self.owner, viewer_id=self.owner)[0])
+        for text in shown:
+            self.assertNotIn(name, text)
+        key_sharing.set_source_enabled(
+            user_id=self.recipient,
+            service="gemini",
+            token=f"share:{self.owner}",
+            enabled=True,
+        )
+        text, _ = plugin._keys_panel(self.owner, viewer_id=self.owner)
+        self.assertIn(name, text)
+
+    def start(self):
+        event = SimpleNamespace(sender_id=self.recipient, reply=AsyncMock())
+        ask = AsyncMock()
+        with (
+            patch.object(plugin.llm_db, "request_api_key_message", ask),
+            patch.object(
+                plugin.user_manager,
+                "get_gemini_provider",
+                return_value=plugin.gemini_providers.AI_STUDIO,
+            ),
+        ):
+            asyncio.run(plugin.start_handler(event))
+        return ask.await_count, event.reply.await_args
+
+    def test_start_asks_for_a_key_until_one_is_accepted_and_names_its_owner(self):
+        self.offer()
+        self.assertEqual(self.start(), (1, None))
+        key_sharing.set_source_enabled(
+            user_id=self.recipient,
+            service="gemini",
+            token=f"share:{self.owner}",
+            enabled=True,
+        )
+        asked, reply = self.start()
+        self.assertEqual(asked, 0)
+        self.assertIn(f"the key Name{self.owner} shares with you", reply.args[0])
 
 
 if __name__ == "__main__":

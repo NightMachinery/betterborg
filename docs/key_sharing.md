@@ -38,14 +38,19 @@ history, because uploaded files belong to the key that uploaded them.
 
 ## Sharing
 
-`/shareKey <service> <user-id or @username>` asks for confirmation, then shares
+`/shareKey <service> <user-id or @username>` asks for confirmation, then offers
 the owner's own key for that service. Only one's own keys can be shared, not
 keys shared with you. The share always uses the owner's current key: setting a
-new key updates every share, and deleting it pauses them. The recipient is told
-when a share starts and ends, if they have started the bot. The start message
-says that requests on the key run on the owner's account (whose provider logs,
-if any, the owner can read) and has a **Don't use this key** button, which
-turns the share off in the recipient's chain.
+new key updates every share, and deleting it pauses them.
+
+A new share is off until the recipient turns it on, with the **Use this key**
+button of the message they get or in `/keys`, because their messages and files
+then go to the owner's account. If the bot cannot write to the recipient, the
+owner is told so. `/start` names the owner when a shared key is the first in the
+chain. A recipient who uses a share is told when it ends.
+
+An owner who names a recipient by numeric id sees only that id until the
+recipient uses the key.
 
 Requests made with a shared key are billed to its owner.
 
