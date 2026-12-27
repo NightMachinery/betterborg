@@ -1,4 +1,3 @@
-from telethon import TelegramClient, events
 from telethon import functions, types
 from uniborg import util
 from IPython import embed
@@ -21,7 +20,7 @@ def vote_to_output(vote):
     return res
 
 
-@borg.on(events.NewMessage(pattern=r"(?i)^\.pollres$"))
+@borg.on(util.admin_cmd(r"(?i)^\.pollres$"))
 async def _(event):
     dbg_p = False
 

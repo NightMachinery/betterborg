@@ -6,7 +6,6 @@ from datetime import date
 from pathlib import Path
 from typing import Optional
 
-from telethon import events
 from telethon.errors import BotMethodInvalidError
 
 from uniborg import util
@@ -93,7 +92,7 @@ def _print_progress(state: ExportState, *, force: bool = False):
     state.last_progress_count = state.exported_count
 
 
-@borg.on(events.NewMessage(pattern=r"(?i)^\.export(?:\s+(?P<limit>all|\d+))?\s*$"))
+@borg.on(util.admin_cmd(r"(?i)^\.export(?:\s+(?P<limit>all|\d+))?\s*$"))
 async def history_export_handler(event):
     if not (await util.isAdmin(event) and event.message.forward is None):
         return

@@ -5,11 +5,16 @@ import sys
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from uniborg import util
+
 
 class _FakeBorg:
+    me = SimpleNamespace(id=1)
+
     def on(self, *args, **kwargs):
         def decorator(func):
             return func
@@ -18,7 +23,8 @@ class _FakeBorg:
 
 
 builtins.borg = _FakeBorg()
-all_plugin = importlib.import_module("stdplugins.all")
+with patch.object(util, "borg", builtins.borg):
+    all_plugin = importlib.import_module("stdplugins.all")
 
 
 async def _async_participants(users):

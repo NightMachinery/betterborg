@@ -1,6 +1,5 @@
 from uniborg.util import embed2
 import uniborg.util as util
-from telethon import events
 from telethon.tl.functions.contacts import GetContactsRequest
 
 # import json
@@ -8,7 +7,7 @@ from brish import z, zp
 from IPython import embed
 
 
-@borg.on(events.NewMessage(pattern=r"(?i)^\.contacts$"))
+@borg.on(util.admin_cmd(r"(?i)^\.contacts$"))
 async def _(event):
     if not (await util.isAdmin(event) and event.message.forward == None):
         return

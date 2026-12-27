@@ -7,12 +7,11 @@ import traceback
 
 from uniborg import tg_compat, util
 from uniborg.constants import BOT_META_INFO_PREFIX
-from telethon import events
 
 DELETE_TIMEOUT = 2
 
 
-@borg.on(events.NewMessage(pattern=r"^\.load (?P<shortname>\w+)$"))
+@borg.on(util.admin_cmd(r"^\.load (?P<shortname>\w+)$"))
 async def load_reload(event):
     if not (await util.isAdmin(event) and event.message.forward == None):
         return

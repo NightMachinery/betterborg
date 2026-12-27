@@ -203,7 +203,8 @@ def test_a_stranger_gets_no_answer(plugin, text):
     module = importlib.util.module_from_spec(spec)
     module.borg = borg
     module.logger = logging.getLogger(f"test.{plugin}")
-    spec.loader.exec_module(module)
+    with patch.object(util, "borg", borg):
+        spec.loader.exec_module(module)
     ((builder, handler),) = borg.handlers
     event = _event(_account(STRANGER))
     event.raw_text = event.text = text
@@ -249,7 +250,8 @@ class TestTex:
         )
         module = importlib.util.module_from_spec(spec)
         module.borg = _FakeBorg()
-        spec.loader.exec_module(module)
+        with patch.object(util, "borg", module.borg):
+            spec.loader.exec_module(module)
         return module
 
     def test_a_formula_becomes_an_image(self, tex2png, tmp_path):

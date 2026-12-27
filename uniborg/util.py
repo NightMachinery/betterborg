@@ -349,8 +349,11 @@ def restart_brishes():
 
 
 def admin_cmd(pattern, outgoing="Ignored", additional_admins=[]):
-    # return events.NewMessage(outgoing=True, pattern=re.compile(pattern))
+    """An admin's message that matches PATTERN, not forwarded.
 
+    Telethon checks `from_users` before the pattern and `func` after it, so
+    nobody else's text costs a match.
+    """
     all_admins = admins + additional_admins
 
     def is_command(event) -> bool:

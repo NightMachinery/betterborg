@@ -41,22 +41,18 @@ if util.persistent_brish is None:
     util.init_brishes()
 
 pattern_a = re.compile(
-    r"(?im)^(?:\[(?:(?:In reply to)|(?:Forwarded from))\s+[^]]*\]\n)*\.a(?P<nobrish>a)?(?P<fork>f)?(?P<noalbum>d)?(?P<noglob>n)?\s+(?P<cmd>(?:.|\n)*)$"
+    r"(?is)^\.a(?P<nobrish>a)?(?P<fork>f)?(?P<noalbum>d)?(?P<noglob>n)?\s+(?P<cmd>.*)$"
 )
 
 
-def _shell_event(pattern, *, admin_only=False):
-    """A shell command, optionally addressed to one of this bot's names.
+def _shell_event(pattern):
+    """An admin's shell command, optionally addressed to one of this bot's names.
 
     Match against the command after the mention without changing the message,
     so command captures and reply/media handling keep their existing meaning.
     User accounts continue to accept only the original bare command patterns.
     """
-    builder = (
-        util.admin_cmd(pattern=pattern)
-        if admin_only
-        else events.NewMessage(pattern=pattern)
-    )
+    builder = util.admin_cmd(pattern)
     match_command = builder.pattern
 
     def match_addressed(text):
@@ -911,7 +907,7 @@ def old_pool_note(*, chat_id, caller_id) -> str:
     return "".join(f"\n{line}" for line in lines)
 
 
-@borg.on(_shell_event(r"^\.xf$", admin_only=True))
+@borg.on(_shell_event(r"^\.xf$"))
 async def reinit_brishes_handler(event):
     util.init_brishes()
     await event.reply(
@@ -920,7 +916,7 @@ async def reinit_brishes_handler(event):
     )
 
 
-@borg.on(_shell_event(r"^\.(x|sbb)$", admin_only=True))
+@borg.on(_shell_event(r"^\.(x|sbb)$"))
 async def restart_brishes_handler(event):
     util.restart_brishes()
     await event.reply(
@@ -1171,10 +1167,8 @@ def _bot_command_pattern(command) -> str:
 
 
 def register_bot_handlers():
-    borg.on(events.NewMessage(pattern=_bot_command_pattern("settings")))(
-        settings_handler
-    )
-    borg.on(events.NewMessage(pattern=_bot_command_pattern("help")))(help_handler)
+    borg.on(util.admin_cmd(_bot_command_pattern("settings")))(settings_handler)
+    borg.on(util.admin_cmd(_bot_command_pattern("help")))(help_handler)
     borg.on(events.CallbackQuery(pattern=re.escape(SETTINGS_CALLBACK_PREFIX).encode()))(
         settings_press_handler
     )

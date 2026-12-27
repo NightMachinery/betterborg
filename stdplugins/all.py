@@ -2,7 +2,6 @@
 # License, v. 2.0. If a copy of the MPL was not distributed with this
 # file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-from telethon import events
 from uniborg import util
 from pynight.common_icecream import ic
 
@@ -63,7 +62,7 @@ async def _iter_mention_messages(mode, event, participants):
         yield mentions
 
 
-@borg.on(events.NewMessage(pattern=r"(?i)^(?:\.|@)(all|allf|allIDs)$"))
+@borg.on(util.admin_cmd(r"(?i)^(?:\.|@)(all|allf|allIDs)$"))
 async def _(event):
     if event.fwd_from:
         return

@@ -7,7 +7,6 @@ from pathlib import Path
 import shutil
 import tempfile
 
-from telethon import events
 from uniborg import util
 
 TIMEOUT_SECONDS = 60
@@ -107,7 +106,7 @@ async def _render_into(tex, *, cwd, event):
         await event.reply(str(error), parse_mode=None)
 
 
-@borg.on(events.NewMessage(pattern=r"^\.tex\s+(.+)$"))
+@borg.on(util.admin_cmd(r"^\.tex\s+(.+)$"))
 async def tex_handler(event):
     if not (await util.isAdmin(event) and event.message.forward is None):
         return

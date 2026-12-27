@@ -1,8 +1,7 @@
-from telethon import events
 from uniborg import util
 
 
-@borg.on(events.NewMessage(pattern=r"(?i)^\.chatID$"))
+@borg.on(util.admin_cmd(r"(?i)^\.chatID$"))
 async def _(event):
     if event.forward or not await util.isAdmin(event):
         return

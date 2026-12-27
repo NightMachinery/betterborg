@@ -15,7 +15,6 @@ import struct
 from datetime import datetime
 from pathlib import Path
 
-from telethon import events
 from telethon.errors import FloodWaitError
 from telethon.tl import functions
 from telethon.tl.tlobject import TLObject, TLRequest
@@ -345,7 +344,7 @@ async def _delete_participant_reactions(peer, participant, command_name):
         return bool(result)
 
 
-@borg.on(events.NewMessage(pattern=r"(?i)^\.del\s+(?P<self_only>s?)\s*(?P<n>\d+)$"))
+@borg.on(util.admin_cmd(r"(?i)^\.del\s+(?P<self_only>s?)\s*(?P<n>\d+)$"))
 async def _(event):
     # USERBOT ONLY (Can't get_messages in bot API)
 
@@ -410,7 +409,7 @@ async def _(event):
     )
 
 
-@borg.on(events.NewMessage(pattern=r"(?i)^\.delalltext\s+(?P<n>\d+)$"))
+@borg.on(util.admin_cmd(r"(?i)^\.delalltext\s+(?P<n>\d+)$"))
 async def _(event):
     if not (await util.isAdmin(event) and event.message.forward == None):
         return
@@ -481,7 +480,7 @@ async def _(event):
     )
 
 
-@borg.on(events.NewMessage(pattern=r"(?i)^\.delallself$"))
+@borg.on(util.admin_cmd(r"(?i)^\.delallself$"))
 async def _(event):
     if not (await util.isAdmin(event) and event.message.forward == None):
         return
@@ -545,7 +544,7 @@ async def _(event):
             return
 
 
-@borg.on(events.NewMessage(pattern=r"(?i)^\.delallselfreactions$"))
+@borg.on(util.admin_cmd(r"(?i)^\.delallselfreactions$"))
 async def _(event):
     if not (await util.isAdmin(event) and event.message.forward == None):
         return

@@ -1,11 +1,9 @@
 # This Source Code Form is subject to the terms of the Mozilla Public
 # License, v. 2.0. If a copy of the MPL was not distributed with this
 # file, You can obtain one at http://mozilla.org/MPL/2.0/.
-from telethon import events, utils
 from telethon.tl import types, functions
 from uniborg import util
 
-import re
 import traceback
 import asyncio
 import random
@@ -21,14 +19,12 @@ oops = (
 )
 
 
-@borg.on(events.NewMessage)
+@borg.on(util.admin_cmd(r"(?i)^\.headpat@?(.*)"))
 async def on_pat(event):
     if event.forward:
         return
 
-    # user = borg.me.username
-    m = re.match(rf"(?i)^\.headpat@?(.*)", event.raw_text)
-    if not m or not await util.isAdmin(event):
+    if not await util.isAdmin(event):
         return
 
     global pats
@@ -58,7 +54,7 @@ async def on_pat(event):
         await event.input_chat, 9000
     )  # To have users' entities. Possibly redundant. TODO Only invoke once per chat per day?
     try:
-        target = m.group(1)
+        target = event.pattern_match.group(1)
         target_entity = None
         try:
             target_entity = await borg.get_entity(target)
