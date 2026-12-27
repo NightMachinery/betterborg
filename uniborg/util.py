@@ -279,6 +279,9 @@ SHELL_UMASK = _shell_umask()
 BRISH_BOOT_CMD = "export JBRISH=y ; unset FORCE_INTERACTIVE" + (
     "" if SHELL_UMASK is None else f" ; umask {SHELL_UMASK:03o}"
 )
+if SHELL_UMASK is not None:
+    #: The shells of brish's own `z`, which start at their first use.
+    bsh.boot_cmd = f"umask {SHELL_UMASK:03o}"
 
 
 def require_brish_quoting(find_spec=importlib.util.find_spec) -> None:

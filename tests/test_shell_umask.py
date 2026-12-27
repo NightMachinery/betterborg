@@ -74,6 +74,19 @@ def test_the_shells_boot_with_it(private_umask, tmp_path):
     assert _mode(tmp_path / "file") == 0o644
 
 
+def test_the_shells_of_brishs_own_z_keep_it_too(tmp_path):
+    code = "from uniborg import util; print(util.z('umask').out)"
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        env={**os.environ, "borg_shell_umask": "022"},
+        cwd=ROOT,
+        umask=0o077,
+        capture_output=True,
+        text=True,
+    )
+    assert result.stdout.split()[-1].lstrip("0") == "22", result.stderr
+
+
 def test_a_download_can_be_copied_out_of_its_private_folder(private_umask, tmp_path):
     folder = f"{tmp_path}/request/"
     seen = {}
