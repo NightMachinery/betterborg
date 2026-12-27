@@ -74,6 +74,8 @@ class StopReason(Enum):
     USER = "user"
     #: The bot is shutting down or restarting.
     SHUTDOWN = "shutdown"
+    #: It ran longer than a plugin allows.
+    TIMEOUT = "timeout"
 
 
 class CancelOutcome(Enum):

@@ -4,10 +4,11 @@ import io
 import os
 import shutil
 import traceback
+from functools import partial
 from pathlib import Path
 
 from telethon import events
-from uniborg import util
+from uniborg import request_limits, shell_stream, util
 from brish import zs
 
 # --- New: For handling grouped messages ---
@@ -41,6 +42,11 @@ AUTO_PROCESS_MODE = {
 }
 
 
+MAX_BYTES = 300 * request_limits.MB
+#: For all the converters of one message together.
+CONVERT_TIMEOUT = 10 * 60  # seconds
+
+
 def _get_epub_util():
     return importlib.import_module("uniborg.epub_util")
 
@@ -61,6 +67,9 @@ async def should_auto_process(event):
     """
     Determines if an ebook should be auto-processed based on AUTO_PROCESS_MODE.
 
+    In a listed chat, the posts of a channel count, as only its owner can post
+    there. Anything else, forwards included, must come from an admin.
+
     Returns:
         bool: True if the event should trigger auto-processing, False otherwise.
     """
@@ -72,7 +81,11 @@ async def should_auto_process(event):
         return event.is_private
 
     elif isinstance(AUTO_PROCESS_MODE, dict):
-        return event.chat_id in AUTO_PROCESS_MODE.values()
+        if event.chat_id not in AUTO_PROCESS_MODE.values():
+            return False
+        if event.is_channel and not event.is_group and event.message.post:
+            return True
+        return await util.isAdmin(event)
 
     else:
         print(f"Invalid AUTO_PROCESS_MODE configuration: '{AUTO_PROCESS_MODE}'")
@@ -126,18 +139,31 @@ async def process_ebooks_and_clean(cwd, event, *, include_conversion=True):
 
     full_command = " && ".join(command_parts)
 
-    # Directly use the brishz_helper to get the command result, which allows
-    # us to control the output sent back to the user.
-    res = await util.brishz_helper(cwd, full_command, fork=True)
+    job = shell_stream.ShellJob(
+        owner_id=event.sender_id, chat_id=event.chat_id, command="ebook"
+    )
+    timer = asyncio.get_running_loop().call_later(
+        CONVERT_TIMEOUT, partial(job.cancel, reason=shell_stream.StopReason.TIMEOUT)
+    )
+    try:
+        res = await util.brishz_capture(cwd=cwd, cmd=full_command, job=job)
+    finally:
+        timer.cancel()
 
-    if res.retcode == 0:
+    if job.stopped:
+        #: What the converters left is incomplete.
+        for file in Path(cwd).iterdir():
+            if file.is_file():
+                file.unlink()
+        await event.reply("Error: Converting took too long.")
+    elif res.retcode == 0:
         # On success, delete the original ebook files to prevent re-upload.
         for ebook_file in ebook_files:
             if ebook_file.exists():
                 ebook_file.unlink()
     else:
         # On failure, send the error output and do not delete the originals.
-        await util.send_output(event, res.outerr, retcode=res.retcode)
+        await util.send_output(event, res.output, retcode=res.retcode)
 
 
 @borg.on(
@@ -183,6 +209,7 @@ async def ebook_handler(event):
         await util.run_and_upload(
             event=event,
             to_await=processing_function,
+            max_bytes=MAX_BYTES,
             album_mode=False,  #: It's better to send each book separately, not grouped together
             quiet=True,  # Suppress default status messages from run_and_upload
         )
@@ -282,6 +309,7 @@ async def split_ebook_handler(event):
         await util.run_and_upload(
             event=event,
             to_await=split_ebook_and_clean,
+            max_bytes=MAX_BYTES,
             quiet=True,
             album_mode=True,  # Upload all generated .txt files together
         )
