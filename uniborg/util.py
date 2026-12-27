@@ -52,6 +52,7 @@ import threading
 from uniborg import util
 from uniborg import env_switch
 from uniborg import guest_util
+from uniborg import request_limits
 from uniborg import shell_stream
 from uniborg import state_paths
 import telethon
@@ -662,6 +663,7 @@ async def run_and_get(
     *,
     delete_p=True,
     messages=None,
+    max_bytes: typing.Optional[int] = None,
 ):
     """Downloads the media of a request into `cwd`, then awaits `to_await(cwd=, event=)`.
 
@@ -669,6 +671,9 @@ async def run_and_get(
     and their album siblings, fetched from the chat. With `messages`, exactly
     those are downloaded and nothing is fetched: a guest query's messages
     cannot be looked up in their chat. `event` may then be None.
+
+    When all of them together exceed `max_bytes`, nothing is downloaded and
+    `request_limits.MediaTooLarge` is raised.
 
     Downloads that `to_await` left unmodified are deleted afterwards when
     `delete_p`. Returns `cwd`.
@@ -683,6 +688,7 @@ async def run_and_get(
         if z is not None and getattr(z, "file", None) is not None:
             #: The name comes from the sender; keep only its last component.
             dled_file_name = Path(getattr(z.file, "name", "") or "").name
+            dled_file_name = request_limits.safe_file_name(dled_file_name)
             dled_file_name = dled_file_name or f"some_file_{uuid.uuid4().hex}"
             dled_path = f"{cwd}{z.id}_{dled_file_name}"
             dled_path = await a.download_media(
@@ -698,6 +704,7 @@ async def run_and_get(
     #: Iterate over the values of the dictionary to get the unique Message objects.
     todl_messages = list(todl_map.values())
     todl_messages.sort(key=lambda msg: msg.id)  #: sorts inplace
+    request_limits.check_media_size(todl_messages, max_bytes)
     for msg in todl_messages:
         await dl(msg)
 
@@ -708,7 +715,7 @@ async def run_and_get(
     if delete_p:
         for dled_path, state, _ in dled_files:
             if state is not None and _FileState.of(dled_path) == state:
-                await remove_potential_file(dled_path, event)
+                await remove_potential_file(dled_path)
     return cwd
 
 
@@ -871,8 +878,19 @@ async def upload_output_files(chat, files, *, album_mode, reply_to=None, on_erro
 
 
 async def run_and_upload(
-    event, to_await, quiet=True, reply_exc=True, album_mode=True, *, cwd=None
+    event,
+    to_await,
+    quiet=True,
+    reply_exc=True,
+    album_mode=True,
+    *,
+    cwd=None,
+    max_bytes: typing.Optional[int] = None,
 ):
+    """`run_and_get`, then sends what `to_await` left in the folder.
+
+    `reply_exc=False`, for bots that anyone can use, keeps tracebacks in the log.
+    """
     #: A caller that supplies CWD can clean up even if a download is cancelled
     #: before run_and_get returns the directory it created.
     cwd = cwd or ""
@@ -888,7 +906,9 @@ async def run_and_upload(
         trying_to_dl = await util.discreet_send(
             event, "Julia is processing your request ...", event.message, quiet
         )
-        cwd = await run_and_get(event=event, to_await=to_await, cwd=cwd or None)
+        cwd = await run_and_get(
+            event=event, to_await=to_await, cwd=cwd or None, max_bytes=max_bytes
+        )
         await upload_output_files(
             chat,
             Path(cwd).glob("*"),
@@ -901,10 +921,12 @@ async def run_and_upload(
         #: failure: reporting it would send a traceback through a closing
         #: client, and swallowing it would keep the canceller waiting.
         raise
+    except request_limits.MediaTooLarge as exc:
+        await event.reply(str(exc))
     except:
         await handle_exc(event, reply_exc)
     finally:
-        await remove_potential_file(cwd, event)
+        await remove_potential_file(cwd, event if reply_exc else None)
 
 
 async def safe_run(event, cwd, command):
@@ -1120,8 +1142,10 @@ async def remove_potential_file(file, event=None):
                 os.remove(file)
             else:
                 shutil.rmtree(file)
-    except:
-        if event is not None:
+    except Exception:
+        if event is None:
+            print(traceback.format_exc(), file=sys.stderr)
+        else:
             await event.reply(
                 "Julia encountered an exception. :(\n" + traceback.format_exc()
             )
@@ -2108,7 +2132,8 @@ async def send_text_as_file(
 
         return last_msg
     finally:
-        await remove_potential_file(f)
+        f.close()
+        await remove_potential_file(f.name)
 
 
 def _get_title_model_and_service(title_model: str | None) -> tuple[str, str]:

@@ -14,6 +14,7 @@ from uniborg import prompts, stt_models
 from uniborg import antigravity, antigravity_telegram, stt_providers
 from uniborg import chatgpt_plan, codex_aliases, key_sharing, llm_chat_config
 from uniborg import openai_providers
+from uniborg import request_limits
 from uniborg.storage import UserStorage
 from uniborg.constants import (
     GPT_ASTRA,
@@ -2224,11 +2225,43 @@ async def media_handler(event):
         await _run_stoppable_media(event)
 
 
+#: What one request of a user who is no admin may download, and how many of
+#: their requests run at a time; the others wait.
+MEDIA_MAX_BYTES = 500 * request_limits.MB
+MEDIA_SLOTS = request_limits.UserSlots(2)
+
+
 async def _run_stoppable_media(event):
+    if not await _may_transcribe(event):
+        return
     request = ActiveStt(event=event, task=asyncio.current_task())
     cwd = f"{util.dl_base}{uuid.uuid4()}/"
-    async with _track_stt(request):
-        await util.run_and_upload(event=event, to_await=llm_stt, cwd=cwd)
+    admin = await util.isAdmin(event)
+    slot = contextlib.nullcontext() if admin else MEDIA_SLOTS.wait(event.sender_id)
+    async with _track_stt(request), slot:
+        await util.run_and_upload(
+            event=event,
+            to_await=llm_stt,
+            cwd=cwd,
+            max_bytes=None if admin else MEDIA_MAX_BYTES,
+            reply_exc=False,
+        )
+
+
+async def _may_transcribe(event) -> bool:
+    """Whether the sender can transcribe; if not, tells them what is missing.
+
+    Asked before the download, which costs more than the answer.
+    """
+    provider = get_provider_choice(event.sender_id)
+    if provider == stt_providers.ANTIGRAVITY:
+        if note := _antigravity_stt_access_error(event):
+            await event.reply(note)
+            return False
+    if await _provider_ready(event, provider):
+        return True
+    await _start_key_setup(event, provider, switch=False)
+    return False
 
 
 # --- Guest mode ---
@@ -2413,7 +2446,19 @@ async def guest_stt_handler(query):
         cwd = f"{util.dl_base}{uuid.uuid4()}/"
         async with _track_stt(request):
             try:
-                await util.run_and_get(None, transcribe, cwd, messages=media)
+                admin = await util.isAdmin(event)
+                async with (
+                    contextlib.nullcontext() if admin else MEDIA_SLOTS.wait(caller_id)
+                ):
+                    await util.run_and_get(
+                        None,
+                        transcribe,
+                        cwd,
+                        messages=media,
+                        max_bytes=None if admin else MEDIA_MAX_BYTES,
+                    )
+            except request_limits.MediaTooLarge as e:
+                await answer.finalize(text=str(e))
             except Exception as e:
                 await llm_util.handle_llm_error(
                     event=event,

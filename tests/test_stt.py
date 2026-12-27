@@ -620,7 +620,7 @@ class GuestSttTests(unittest.TestCase):
             self.answers.append(SimpleNamespace(text=text, **kwargs))
             return types.InputBotInlineMessageID(dc_id=2, id=1, access_hash=1)
 
-        async def run_and_get(event, to_await, cwd=None, *, messages=None):
+        async def run_and_get(event, to_await, cwd=None, *, messages=None, max_bytes=None):
             self.downloaded.append([m.id for m in messages])
             await to_await(cwd=cwd, event=event)
             return cwd

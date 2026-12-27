@@ -186,6 +186,8 @@ class ChatStopTests(unittest.IsolatedAsyncioTestCase):
             patch.object(stt, "prepare_stt_job", return_value=SimpleNamespace(provider="gemini")),
             patch.object(stt, "run_stt_job", transcribe),
             patch.object(stt, "_log_transcription", Mock()),
+            patch.object(stt, "_provider_ready", AsyncMock(return_value=True)),
+            patch.object(util, "isAdmin", AsyncMock(return_value=False)),
         ):
             item.start()
             self.addCleanup(item.stop)
@@ -205,6 +207,51 @@ class ChatStopTests(unittest.IsolatedAsyncioTestCase):
         self.tasks.append(task)
         await asyncio.wait_for(self.started.wait(), 2)
         return task
+
+    async def test_nothing_is_downloaded_without_a_key(self):
+        setup = AsyncMock()
+        with patch.object(stt, "_provider_ready", AsyncMock(return_value=False)), patch.object(
+            stt, "_start_key_setup", setup
+        ):
+            await stt.media_handler(self.event)
+        setup.assert_awaited_once()
+        util._messages_to_download.assert_not_awaited()
+        self.assertIsNone(self.cwd)
+
+    async def test_too_large_a_request_is_refused_except_for_admins(self):
+        size = stt.MEDIA_MAX_BYTES // 2 + 1
+        util._messages_to_download.return_value = {
+            i: SimpleNamespace(id=i, file=SimpleNamespace(name="v.ogg", size=size)) for i in (1, 2)
+        }
+        await stt.media_handler(self.event)
+        self.assertIsNone(self.cwd)
+        self.assertIn("500 MB per request", self.event.reply.await_args.args[0])
+
+        util.isAdmin.return_value = True
+        await self.start_job()
+        self.assertIsNotNone(self.cwd)
+
+    async def test_the_third_request_of_a_user_waits_for_a_slot(self):
+        tasks = []
+        for running in (1, 2, 2):
+            self.started.clear()
+            tasks.append(asyncio.create_task(stt.media_handler(self.event)))
+            self.tasks.append(tasks[-1])
+            await asyncio.sleep(0.05)
+            self.assertEqual(util.discreet_send.await_count, running)
+        tasks[0].cancel()
+        await asyncio.sleep(0.05)
+        self.assertEqual(util.discreet_send.await_count, 3)
+
+    async def test_a_failure_shows_no_traceback(self):
+        send = AsyncMock(side_effect=util.discreet_send)
+        with patch.object(util, "run_and_get", AsyncMock(side_effect=OSError("/secret/path"))), patch.object(
+            util, "discreet_send", send
+        ):
+            await stt.media_handler(self.event)
+        text = send.await_args.args[1]
+        self.assertIn("Something went wrong", text)
+        self.assertNotIn("/secret/path", text)
 
     async def test_reply_to_progress_or_source_cancels_and_cleans_files(self):
         task = await self.start_job()
