@@ -15921,7 +15921,8 @@ async def _deliver_lesson(event, response, text: str) -> bool:
     become a rich message, so it is first sent in that form, which also stays
     when Telegram refuses the rich one.
     """
-    if len(text.encode("utf-8")) > GUEST_RICH_LIMIT_BYTES:
+    rich = media_lookup.without_remote_media(text)
+    if len(rich.encode("utf-8")) > GUEST_RICH_LIMIT_BYTES:
         return False
     message = response
     if isinstance(response, draft_stream.DraftAnswerMessage):
@@ -15932,7 +15933,7 @@ async def _deliver_lesson(event, response, text: str) -> bool:
         if message is None:
             return False
     try:
-        await _edit_or_reply_rich(event, message, text, buttons=_lesson_buttons(text))
+        await _edit_or_reply_rich(event, message, rich, buttons=_lesson_buttons(text))
     except media_lookup.RICH_DELIVERY_ERRORS as e:
         logger.warning("Telegram refused a rich lesson (%r); sending it classic", e)
         return False
@@ -16852,7 +16853,9 @@ async def _finalize_guest_answer(answer, text: str, *, media_lookup_p=False) -> 
     try:
         await answer.finalize(
             markdown=tg_format.truncate_utf8(
-                text, GUEST_RICH_LIMIT_BYTES, suffix=GUEST_TRUNCATED_NOTE
+                media_lookup.without_remote_media(text),
+                GUEST_RICH_LIMIT_BYTES,
+                suffix=GUEST_TRUNCATED_NOTE,
             )
         )
         return

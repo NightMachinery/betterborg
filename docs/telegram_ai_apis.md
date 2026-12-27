@@ -180,6 +180,8 @@ What they are:
   Markdown is not parsed inside block HTML tags other than `<details>`,
   `<tg-collage>` and `<tg-slideshow>`. URL and mention detection is on unless
   `skip_entity_detection` (MTProto flag `noautolink`) is set.
+- A model's text goes through `media_lookup.without_remote_media` first, which
+  keeps only images of known hosts and no media or button tags.
 
 Limits:
 

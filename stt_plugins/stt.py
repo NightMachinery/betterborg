@@ -2,7 +2,7 @@ from icecream import ic
 from uniborg import util
 from uniborg import llm_util
 from uniborg import llm_db
-from uniborg import guest_util, username_util
+from uniborg import guest_util, media_lookup, username_util
 from uniborg import redis_util
 from uniborg import vertex_latest
 from uniborg import tg_compat
@@ -2370,7 +2370,9 @@ async def _finalize_guest_transcript(answer, text: str) -> None:
     try:
         await answer.finalize(
             markdown=tg_format.truncate_utf8(
-                text, GUEST_RICH_LIMIT_BYTES, suffix=GUEST_TRUNCATED_NOTE
+                media_lookup.without_remote_media(text),
+                GUEST_RICH_LIMIT_BYTES,
+                suffix=GUEST_TRUNCATED_NOTE,
             )
         )
         return

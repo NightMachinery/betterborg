@@ -193,3 +193,52 @@ def test_chat_rich_edit_can_fall_back_to_one_new_reply():
         assert asyncio.run(plugin._deliver_media_profile(event, response, profile))
     send.assert_awaited_once_with(event, profile, topic_id=4, reply_to=9)
     response.delete.assert_awaited_once_with()
+
+
+ALIEN = "https://files.example/x.png?q=1"
+POSTER = "![Poster](https://image.tmdb.org/t/p/w500/x.jpg)"
+
+
+def test_rich_answers_load_only_images_of_known_hosts():
+    text = f"Look:\n\n![a]({ALIEN})\n\n!![b]({ALIEN}) ![c][ref]\n\n{POSTER}\n\n[ref]: {ALIEN}"
+    shown = media_lookup.without_remote_media(text)
+    assert [line for line in shown.split("\n") if "![" in line] == [POSTER]
+    assert shown.replace("\u200b", "") == text
+
+
+def test_rich_answers_add_no_media_or_button_tags():
+    for tag in (
+        f'<img src="{ALIEN}"/>', f'<IMG\nsrc="{ALIEN}">', f'<video src="{ALIEN}"></video>',
+        f'<audio src="{ALIEN}"/>', f'<tg-document src="{ALIEN}"/>', '<tg-map lat="1"/>',
+        '<tg-button type="callback_data" data="x">Go</tg-button>', "<tg-collage>",
+    ):
+        shown = media_lookup.without_remote_media(tag)
+        assert "<" not in shown.replace("<\u200b", ""), tag
+        assert shown.replace("\u200b", "") == tag
+
+
+def test_rich_answers_keep_formatting_and_code():
+    for text in (
+        "<u>a</u> <details><summary>b</summary>c</details> <tg-spoiler>d</tg-spoiler>",
+        "<tg-math>x</tg-math> <tg-math-block>y</tg-math-block> a < b, `Vec<T>`, <images>",
+        '```html\n<img src="a.png">\n```\nThen:\n````\nlet v = vec![1];\n````',
+    ):
+        assert media_lookup.without_remote_media(text) == text
+
+
+def test_a_fence_that_telegram_may_read_otherwise_protects_nothing():
+    image = f'<img src="{ALIEN}"/>'
+    for text in (
+        f"<p>\n```\n{image}\n```\n</p>",
+        f"$$\n```\n$$\n{image}\n```",
+        f"~~~\n```\n~~~\n{image}\n```",
+        f"> ```\n{image}\n> ```",
+        f"```\na\n  ```\n{image}\n```",
+        f"```\na\r```\r{image}\n",
+        f"`````\n```\n`````\n{image}",
+    ):
+        assert image not in media_lookup.without_remote_media(text), text
+
+
+def test_the_media_profile_drops_repeated_marks_too():
+    assert "![" not in media_lookup.markdown(f"See !![x]({ALIEN}) and !!![y]({ALIEN})")

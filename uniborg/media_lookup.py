@@ -149,6 +149,54 @@ def _imdb_first(lines):
     return lines
 
 
+#: HTML that loads a file or adds buttons. New `tg-` tags count until listed here.
+_ACTIVE_TAG = re.compile(
+    r"<(?=\s*/?\s*(?:(?:img|image|picture|source|video|audio|iframe|embed|object)\b"
+    r"|tg-(?!(?:spoiler|math|math-block|time|emoji|reference)(?![\w-]))))",
+    re.IGNORECASE,
+)
+_FENCE_START = re.compile(r"(`{3,})[\w+#.-]*[ \t]*")
+#: Outside a fence, these may make Telegram see the fences elsewhere than here.
+_FENCE_DOUBT = re.compile(r"<[A-Za-z/!?]|\$\$|~~~")
+#: Keeps two characters apart for the parser; the reader sees no difference.
+_APART = "\u200b"
+
+
+def _fenced_lines(lines):
+    """The indexes of the lines inside code fences; none unless every fence is plain."""
+    inside, fence = set(), None
+    for index, line in enumerate(lines):
+        if fence is not None:
+            if line.rstrip(" \t") == fence:
+                fence = None
+                continue
+            if "```" in line:
+                return set()
+            inside.add(index)
+        elif start := _FENCE_START.fullmatch(line):
+            fence = start[1]
+        elif "```" in line or _FENCE_DOUBT.search(line):
+            return set()
+    return inside
+
+
+def without_remote_media(text):
+    """Rich Markdown TEXT of a model, which loads no file and adds no button.
+
+    Telegram fetches the address of an image to show it, so only a line that is
+    an image of a known host stays one. Everything else reads as before, and
+    code in plain fences is not touched.
+    """
+    lines = re.split(r"\r\n|\r|\n", text)
+    fenced = _fenced_lines(lines)
+    return "\n".join(
+        line
+        if index in fenced or _approved_image(line.strip())
+        else _ACTIVE_TAG.sub(f"<{_APART}", line.replace("![", f"!{_APART}["))
+        for index, line in enumerate(lines)
+    )
+
+
 def markdown(text, *, images=True):
     """Keep one approved image and move prose references to a short footer."""
     result = []
@@ -174,7 +222,7 @@ def markdown(text, *, images=True):
                 has_image = True
             continue
         # Rich Markdown can also embed media using raw HTML and inline syntax.
-        line = line.replace("![", "[").replace("<", "&lt;").replace(">", "&gt;")
+        line = re.sub(r"!+\[", "[", line).replace("<", "&lt;").replace(">", "&gt;")
         if candidate.startswith("|"):
             linked_urls.update(url for _, url in SOURCE_LINK.findall(line))
         elif SOURCE_LINK.search(line):
