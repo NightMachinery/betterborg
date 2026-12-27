@@ -193,6 +193,13 @@ admins = [
 ]
 
 
+def _admin_id(entry: str, *, where: str) -> int:
+    """ENTRY as a user id. Only ids: a username can pass to somebody else."""
+    if not re.fullmatch(r"[0-9]+", entry):
+        raise ValueError(f"{where}: not a numeric user id")
+    return int(entry)
+
+
 def admin_ids_from_file(path) -> list:
     """The user ids in PATH, one per line; `#` starts a comment.
 
@@ -204,27 +211,30 @@ def admin_ids_from_file(path) -> list:
         entry = line.partition("#")[0].strip()
         if not entry:
             continue
-        if not re.fullmatch(r"[0-9]+", entry):
-            raise ValueError(f"{path}, line {number}: not a numeric user id")
-        ids.append(int(entry))
+        ids.append(_admin_id(entry, where=f"{path}, line {number}"))
     if not ids:
         raise ValueError(f"{path} names no user id")
     return ids
 
 
+def admin_ids_from_text(text: str) -> list:
+    """The user ids in TEXT, with commas between them, as in `borg_admins`.
+
+    Anything else raises ValueError, as in `admin_ids_from_file`.
+    """
+    return [
+        _admin_id(entry.strip(), where=f"borg_admins, entry {number}")
+        for number, entry in enumerate(text.split(","), start=1)
+        if entry.strip()
+    ]
+
+
 #: `borg_admins_file` replaces the list above, which keeps ids out of this code.
 if os.environ.get("borg_admins_file"):
     admins = admin_ids_from_file(os.environ["borg_admins_file"])
-admins_injected = os.environ.get("borg_admins", None)
-if admins_injected:
-    admins_injected = admins_injected.split(",")
-    for admin in admins_injected:
-        try:
-            admin = int(admin)
-        except:
-            pass
-        print(f"Admin added: {admin}", file=sys.stderr)
-        admins.append(admin)
+for admin in admin_ids_from_text(os.environ.get("borg_admins", "")):
+    print(f"Admin added: {admin}", file=sys.stderr)
+    admins.append(admin)
 
 ##
 brish_count = int(os.environ.get("borg_brish_count", 16))
@@ -400,9 +410,7 @@ def _sent_by_admin(event, *, msg, admins) -> bool:
     #: Telethon marks the ids of groups and channels with a minus sign.
     if type(sender_id) is not int or sender_id <= 0:
         return False
-    sender = getattr(msg, "sender", None) or getattr(event, "sender", None)
-    username = getattr(sender, "username", None)
-    return sender_id in admins or (username is not None and username in admins)
+    return sender_id in admins
 
 
 def interact(local=None):

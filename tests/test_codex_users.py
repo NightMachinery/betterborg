@@ -150,7 +150,7 @@ class CodexUsersTests(unittest.TestCase):
                 id=126, first_name="Self", username=None, is_self=True
             ),
         }
-        with patch.object(llm_chat.util, "admins", [124, "boss"]), patch.object(
+        with patch.object(llm_chat.util, "admins", [124, 125]), patch.object(
             llm_chat.util, "is_admin_by_id", side_effect=lambda uid: uid == 124
         ), patch.object(
             builtins.borg,
@@ -1422,7 +1422,7 @@ class CodexUsersTests(unittest.TestCase):
             new=AsyncMock(side_effect=ValueError),
             create=True,
         ), patch.object(
-            llm_chat.util, "admins", ["boss"]
+            llm_chat.util, "admins", [123]
         ), patch.object(
             llm_chat, "send_info_message", new=AsyncMock()
         ) as send:
@@ -1694,7 +1694,7 @@ class CodexUsersTests(unittest.TestCase):
                 new=AsyncMock(return_value=entity),
                 create=True,
             ), patch.object(
-                llm_chat.util, "admins", ["boss"] if entity is admin else []
+                llm_chat.util, "admins", [123] if entity is admin else []
             ):
                 _, _, error = asyncio.run(
                     llm_chat._resolve_codex_add_target("@validname")

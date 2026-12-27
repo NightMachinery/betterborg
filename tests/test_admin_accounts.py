@@ -234,6 +234,14 @@ class TestAdminsFile:
             util.admin_ids_from_file(path)
         assert "secretname" not in str(error.value)
 
+    def test_the_variable_takes_ids_and_nothing_else(self):
+        assert util.admin_ids_from_text("") == []
+        assert util.admin_ids_from_text("1001, 1002,") == [1001, 1002]
+        for text in ("1001,secretname", "@secretname", "-1002"):
+            with pytest.raises(ValueError) as error:
+                util.admin_ids_from_text(text)
+            assert "secretname" not in str(error.value)
+
     def test_a_missing_file_stops_the_bot(self, tmp_path):
         with pytest.raises(OSError):
             util.admin_ids_from_file(tmp_path / "none")

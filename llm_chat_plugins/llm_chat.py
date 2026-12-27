@@ -10266,12 +10266,10 @@ def _entity_is_bot_admin(user_id: int, entity) -> bool:
         return True
     if entity is None:
         return False
-    username = getattr(entity, "username", None)
     return bool(
         getattr(entity, "is_self", False)
         or getattr(entity, "bot", False)
         or getattr(entity, "id", user_id) in util.admins
-        or username in util.admins
     )
 
 
@@ -10339,12 +10337,7 @@ async def _codex_users_admin(event) -> bool:
         sender = await event.get_sender()
     except Exception:
         sender = None
-    username = getattr(sender, "username", None)
-    return bool(
-        getattr(sender, "is_self", False)
-        or user_id in util.admins
-        or (username is not None and username in util.admins)
-    )
+    return bool(getattr(sender, "is_self", False) or user_id in util.admins)
 
 
 def _codex_user_name(user_id: int, entity) -> str:
@@ -11212,7 +11205,6 @@ async def codex_user_requested_peer_handler(event):
         if _entity_is_bot_admin(user_id, requested):
             error = "Bot administrators cannot be added to the explicit-user roster."
         else:
-            pending["selected_username"] = requested.username
             try:
                 profile = (
                     llm_db.get_user_profile(BOT_ID, user_id)
@@ -12969,8 +12961,7 @@ async def callback_handler(event):
                 )
                 return
             target_id = pending["target_id"]
-            selected_username = pending.get("selected_username")
-            if selected_username in util.admins:
+            if target_id in util.admins:
                 CODEX_USERS_ADD_PENDING.pop(_codex_add_key(event), None)
                 await event.answer(
                     "Bot administrators cannot be added to the explicit-user roster.",

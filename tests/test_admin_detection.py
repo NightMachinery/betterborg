@@ -12,7 +12,7 @@ from uniborg import guest_util, util
 
 ADMIN = 195391705
 STRANGER = 555
-ADMINS = [ADMIN, "adminuser"]
+ADMINS = [ADMIN]
 GROUP_ID = 888
 NOW = datetime.datetime(2026, 9, 30, 12, 0, tzinfo=datetime.timezone.utc)
 
@@ -95,6 +95,13 @@ class RegularAdminTests(_Quiet):
         chat = _user(ADMIN, username="adminuser")
 
         self.assertFalse(_is_admin(_event(sender=stranger, chat=chat)))
+
+    def test_a_username_makes_nobody_an_admin(self):
+        user = _user(STRANGER, username="adminuser")
+        event = _event(sender=user, chat=user)
+        self.assertFalse(
+            asyncio.run(util.isAdmin(event, admins=[ADMIN, "adminuser"]))
+        )
 
     def test_admins_and_self_keep_their_results(self):
         admin = _user(ADMIN)
