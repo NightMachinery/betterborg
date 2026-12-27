@@ -13,21 +13,12 @@ from uniborg import guest_util, util
 ADMIN = 195391705
 STRANGER = 555
 ADMINS = [ADMIN, "adminuser"]
-ADMIN_CHATS = ["1353500128"]
+GROUP_ID = 888
 NOW = datetime.datetime(2026, 9, 30, 12, 0, tzinfo=datetime.timezone.utc)
 
 
 def _is_admin(event, *, msg=None):
-    """The mode that also trusts chats; test_admin_accounts.py has the default."""
-    return asyncio.run(
-        util.isAdmin(
-            event,
-            admins=ADMINS,
-            adminChats=ADMIN_CHATS,
-            msg=msg,
-            accounts_only=False,
-        )
-    )
+    return asyncio.run(util.isAdmin(event, admins=ADMINS, msg=msg))
 
 
 def _user(user_id, *, username=None, is_self=False):
@@ -91,8 +82,8 @@ class GuestAdminTests(_Quiet):
         self.assertTrue(_is_admin(guest_util.GuestEvent(query)))
         self.assertTrue(_is_admin(None, msg=query.trigger))
 
-    def test_a_guest_trigger_in_an_admin_chat_does_not_vouch(self):
-        query = _guest_query(caller=STRANGER, peer=types.PeerChannel(1353500128))
+    def test_a_group_does_not_vouch_for_a_guest_trigger(self):
+        query = _guest_query(caller=STRANGER, peer=types.PeerChannel(GROUP_ID))
 
         self.assertFalse(_is_admin(guest_util.GuestEvent(query)))
 
@@ -111,31 +102,36 @@ class RegularAdminTests(_Quiet):
         stranger = _user(STRANGER)
 
         self.assertTrue(_is_admin(_event(sender=admin, chat=admin)))
+        #: A user account that runs the bot commands itself.
         self.assertTrue(_is_admin(_event(sender=me, chat=stranger)))
         self.assertFalse(_is_admin(_event(sender=stranger, chat=stranger)))
 
-    def test_admin_chats_still_vouch_for_their_members(self):
+    def test_no_chat_vouches_for_its_members(self):
         stranger = _user(STRANGER)
-        group = types.Channel(
-            id=1353500128,
-            title="g",
-            photo=types.ChatPhotoEmpty(),
-            date=NOW,
+        for chat_id in (GROUP_ID, ADMIN):
+            #: Even one whose bare id or username is an admin's.
+            group = types.Channel(
+                id=chat_id,
+                title="g",
+                username="adminuser",
+                photo=types.ChatPhotoEmpty(),
+                date=NOW,
+            )
+            with self.subTest(chat_id):
+                self.assertFalse(_is_admin(_event(sender=stranger, chat=group)))
+
+    def test_an_owner_is_admin_in_a_private_chat_and_nobody_else(self):
+        for user_id, expected in ((ADMIN, True), (GROUP_ID, False)):
+            user = _user(user_id)
+            with self.subTest(user_id):
+                self.assertIs(_is_admin(_event(sender=user, chat=user)), expected)
+
+    def test_outgoing_messages_of_a_user_account_are_admin(self):
+        message = SimpleNamespace(sender=_user(STRANGER), out=True)
+
+        self.assertTrue(
+            _is_admin(_event(sender=message.sender, chat=None, message=message))
         )
-
-        self.assertTrue(_is_admin(_event(sender=stranger, chat=group)))
-
-    def test_a_user_listed_in_admin_chats_stays_admin_in_their_dm(self):
-        listed = _user(1353500128)
-
-        self.assertTrue(_is_admin(_event(sender=listed, chat=listed)))
-
-    def test_outgoing_messages_are_still_admin(self):
-        stranger = _user(STRANGER)
-        message = SimpleNamespace(sender=stranger, out=True)
-
-        self.assertTrue(_is_admin(_event(sender=stranger, chat=None, message=message)))
-
 
     def test_a_bots_own_messages_are_not_admin(self):
         #: Their text may be a user's doing.

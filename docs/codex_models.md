@@ -40,7 +40,7 @@ and the account whose language lessons are noted (see "Lesson notes" in
 
 The two policy arrays accept numeric Telegram user IDs and the exact string
 `"MAGIC_ADMINS"`. The sentinel delegates to Betterborg's existing
-`util.isAdmin(event)` check, including trusted-chat access. Remove it to remove
+`util.isAdmin(event)` check: only the admins' own accounts. Remove it to remove
 that automatic grant. Numeric IDs remain supported for older configurations.
 
 Use `codex_users` for a permanent roster with names and independently enabled
@@ -60,7 +60,7 @@ codex_users: [
 Each roster entry requires an integer `id` and both boolean fields; `name` is
 optional. IDs must be unique within the roster. A roster entry replaces any
 numeric grant for the same ID in the older arrays. **A disabled personal grant
-does not override `MAGIC_ADMINS` or trusted-chat access.** Image generation
+does not override `MAGIC_ADMINS`.** Image generation
 requires both effective Codex access and effective image access.
 
 Both policy-array keys are required; the roster is optional for compatibility.
@@ -148,8 +148,8 @@ Access buttons save an explicit enabled/disabled value to the JSON5 file and
 refresh the menu. Repeated clicks do not invert the state unexpectedly.
 Disabling Codex preserves the image flag: images are paused outside contexts
 that still grant Codex access. Enabling images never implicitly enables Codex.
-Turning either personal grant off leaves the configured admin/trusted-chat
-policies in effect. The menu states this distinction.
+Turning either personal grant off leaves the configured admin policy in effect.
+The menu states this distinction.
 
 Config writes use a lock and atomic replacement, preserving file permissions
 and unrelated settings. Existing comments and formatting are retained when
@@ -162,12 +162,10 @@ saved personal default; the user can subsequently change it again. An admin
 can save a Codex default while personal access is off, ready for re-enabling.
 Chat-specific models and per-message prefixes retain their usual precedence.
 
-The command and every button check the caller's own bot-admin identity. Trusted
-chat membership alone does not authorize roster management. Existing-user
+The command and every button check the caller's own bot-admin identity. Existing-user
 controls also check the target's current roster membership. Bot admins are
 excluded as targets, and admin-only models cannot be assigned to non-admin users. Invalid config and
-removed membership prevent changes from previously opened menus. The existing
-trusted-chat rules still apply to model and image access independently.
+removed membership prevent changes from previously opened menus.
 
 ### When the shared account hits its usage limit
 
@@ -192,7 +190,7 @@ saved model settings are unchanged. If the fallback needs an API key, its
 usual setup prompt follows. Re-enabling access restores use of the saved
 Codex model without rewriting preferences.
 
-There is no fallback notice when trusted-chat or admin rules still grant
+There is no fallback notice when the admin rule still grants
 Codex access. Explicit Codex requests and `.i` receive an access denial rather
 than falling back. `.c*` and `.as*` are not Codex requests: they select the GPT
 families, which run on the user's provider. Requests already in flight retain their

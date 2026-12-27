@@ -4535,8 +4535,8 @@ def _own_api_key(user_id: int, service: str) -> str | None:
 def _roster_codex_access(user_id: int) -> bool:
     """USER_ID's personal Codex grant: what is known without a message.
 
-    Admin and trusted-chat grants depend on the message, so the request path
-    passes its own answer instead.
+    An admin's access depends on who sent the message, so the request path passes
+    its own answer instead.
     """
     config = llm_chat_config.load_config()
     return config.valid and llm_chat_config._manual_flag(
@@ -10451,7 +10451,7 @@ async def _backfill_codex_user_contacts(user_ids) -> dict[int, llm_db.UserProfil
 
 
 async def _codex_users_admin(event) -> bool:
-    """Authorize from the callback/message sender, never from a trusted chat."""
+    """Authorize from the callback/message sender, never from the chat."""
     user_id = getattr(event, "sender_id", None)
     if not isinstance(user_id, int) or user_id <= 0:
         return False
@@ -10658,7 +10658,6 @@ def _codex_users_page_text(entries, page: int, page_count: int) -> str:
         header
         + "\n\n"
         + "\n\n".join(entry_text for _, entry_text in entries)
-        + "\n\nTrusted chats may grant additional access."
     )
 
 
@@ -10671,15 +10670,12 @@ def _codex_users_overview_pages(users):
     # indicator makes the greedy split safe before the actual count is known.
     widest_page = str(len(users))
     worst_header = f"<b>Codex users</b> · Page {widest_page}/{widest_page}"
-    footer = "Trusted chats may grant additional access."
 
     def fits(entries) -> bool:
         candidate = (
             worst_header
             + "\n\n"
             + "\n\n".join(entry_text for _, entry_text in entries)
-            + "\n\n"
-            + footer
         )
         return (
             _utf16_units(BOT_META_INFO_PREFIX + candidate) + CODEX_USERS_PAYLOAD_MARGIN
@@ -10829,7 +10825,7 @@ async def _show_codex_users(event, *, page: int = 0, edit: bool = False):
 def _codex_user_access_text(configured_user) -> str:
     codex_state = "on" if configured_user.codex_enabled else "off"
     if configured_user.imagegen_enabled and not configured_user.codex_enabled:
-        image_state = "paused outside admin/trusted contexts while Codex grant is off"
+        image_state = "paused while Codex grant is off"
     else:
         image_state = "on" if configured_user.imagegen_enabled else "off"
     return f"Personal Codex grant: {codex_state}\nPersonal image grant: {image_state}"
@@ -10942,8 +10938,8 @@ async def _show_codex_user_detail(
         f"{_codex_user_usage_text(target_id)}"
     )
     if not configured_user.codex_enabled and codex_util.is_codex_model(current):
-        text += f"\nOutside admin/trusted contexts, fallback model: {_html_dynamic(_model_display_name(DEFAULT_MODEL))}"
-    text += "\n\nTrusted chats may grant additional access. Chat model overrides take precedence."
+        text += f"\nUntil Codex is on, fallback model: {_html_dynamic(_model_display_name(DEFAULT_MODEL))}"
+    text += "\n\nChat model overrides take precedence."
     text = _bounded_panel_text(text)
     if edit:
         try:

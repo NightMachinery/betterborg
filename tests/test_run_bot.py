@@ -38,7 +38,7 @@ def test_a_bot_gets_its_own_session_and_folder_and_no_other_secret(name):
     assert (_PATH.parents[1] / env["borg_plugin_path"]).is_dir()
     assert Path(env["borg_run_dir"]).name == name
     assert Path(env["borg_run_dir"]).is_absolute()
-    assert env["borg_admin_accounts_only"] == "0"
+    assert "borg_admin_accounts_only" not in env
     assert env["borg_admins"] == "2" and env["BORG_REDIS_PROVISION"] == "0"
     assert ("NIGHTDIR" in env) is (name == "llm_chat")
 

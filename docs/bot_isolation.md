@@ -25,9 +25,6 @@ tries the bot's folders, databases, Redis, `ffmpeg` and the Antigravity endpoint
 without connecting to Telegram, and exits with 1 if something fails. It also notes
 when this user could change the code or read well-known secrets.
 
-It also sets `borg_admin_accounts_only=0`, so these bots go on trusting the members
-of `adminChats`. The shell bot has the strict rule: only the listed accounts.
-
 ## What a bot reads
 
 A sandbox can hide the rest of the checkout. Each bot needs, read-only: `stdborg.py`,

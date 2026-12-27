@@ -23,12 +23,11 @@ OWNERS = (1001, 1002)
 STRANGER = 555
 JULIA = 999
 CHANNEL = 777
-#: A chat whose members the bots with `borg_admin_accounts_only=0` trust.
-TRUSTED_CHAT = types.PeerChannel(int(util.adminChats[0]))
+GROUP = types.PeerChannel(888)
 COMMAND = ".tex x^2"
 
 
-def _message(sender, *, peer=TRUSTED_CHAT, **fields):
+def _message(sender, *, peer=GROUP, **fields):
     message = types.Message(
         id=5,
         peer_id=peer,
@@ -47,7 +46,7 @@ def _account(user_id, **fields):
 
 ALLOWED = {f"owner {n}": _account(i) for n, i in enumerate(OWNERS, start=1)}
 REFUSED = {
-    "a member of a trusted chat": _account(STRANGER),
+    "a member of a group": _account(STRANGER),
     "a private message of a stranger": _account(
         STRANGER, peer=types.PeerUser(STRANGER)
     ),
@@ -55,7 +54,7 @@ REFUSED = {
     "a signed channel post of an owner": _account(OWNERS[0], post=True),
     "a message sent as a channel": _message(types.PeerChannel(CHANNEL)),
     "a channel numbered as an owner": _message(types.PeerChannel(OWNERS[0])),
-    "an anonymous admin of a trusted chat": _message(TRUSTED_CHAT),
+    "an anonymous admin of a group": _message(GROUP),
     "julia itself": _account(JULIA, out=True),
     "julia itself, not marked outgoing": _account(JULIA),
     "julia in a private chat with an owner": _message(
@@ -78,7 +77,7 @@ def _event(message, *, pattern=None):
         forward=message.forward,
         fwd_from=message.fwd_from,
         pattern_match=pattern and pattern(message.message),
-        get_chat=AsyncMock(return_value=SimpleNamespace(id=TRUSTED_CHAT.channel_id)),
+        get_chat=AsyncMock(return_value=SimpleNamespace(id=GROUP.channel_id)),
         get_input_chat=AsyncMock(),
         reply=AsyncMock(),
     )
@@ -130,13 +129,6 @@ class BotTests(_Accounts):
     def test_julia_is_no_admin_even_when_listed(self):
         message = REFUSED["julia itself"]
         self.assertFalse(asyncio.run(util.isAdmin(_event(message), admins=[JULIA])))
-
-    def test_the_other_mode_trusts_chats_and_the_bot(self):
-        for name in ("a member of a trusted chat", "julia itself"):
-            with self.subTest(name):
-                self.assertTrue(
-                    self.is_admin(_event(REFUSED[name]), accounts_only=False)
-                )
 
 
 class UserAccountTests(_Accounts):

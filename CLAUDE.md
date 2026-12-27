@@ -113,7 +113,6 @@ async def handler(event):
 - `borgp`: SOCKS5 proxy port
 - `borg_brish_count`: Number of brish instances
 - `borg_admins_file`: File with the user ids of the admins, one per line; replaces the list in `uniborg/util.py`
-- `borg_admin_accounts_only`: On by default, so only those accounts are admins; `0` also trusts everybody in `adminChats` and the bot's own messages (`deployment/run_bot.py` sets that for its bots)
 - `borg_run_dir`: Folder for the session file, `data/` and `dls/` (default: the working folder); see `docs/bot_isolation.md`
 
 ### Plugin Loading and Hot Reload
@@ -126,7 +125,7 @@ async def handler(event):
 - Storage objects are automatically injected into each plugin
 
 ### Admin System
-The (user)bot has some admins which are the bot developers (nothing to do with Telegram admins). These admins can be detected using the `util.isAdmin()` function, with admin users defined in `uniborg/util.py`, or in the file that `borg_admins_file` names. By default only the numeric id of the sender counts: a channel post, a message by the bot itself or via a bot, and membership of a chat give no rights.
+The (user)bot has some admins which are the bot developers (nothing to do with Telegram admins). These admins can be detected using the `util.isAdmin()` function, with admin users defined in `uniborg/util.py`, or in the file that `borg_admins_file` names. Only the numeric id of the sender counts: a channel post, a message by the bot itself or via a bot, and membership of a chat give no rights.
 
 ### Bot Commands Registration
 When adding new slash commands to any plugin (e.g., `llm_chat_plugins/llm_chat.py`, `stt_plugins/stt.py`), you **MUST** update the `BOT_COMMANDS` list in that plugin to register them with Telegram.

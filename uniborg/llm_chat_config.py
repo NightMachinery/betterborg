@@ -22,8 +22,8 @@ logger = logging.getLogger(__name__)
 
 MAGIC_ADMINS = "MAGIC_ADMINS"
 DEFAULT_CONFIG_TEXT = """// Betterborg llm_chat access policy.
-// Numeric entries are Telegram user IDs. MAGIC_ADMINS uses util.isAdmin(),
-// which also includes trusted chats.
+// Numeric entries are Telegram user IDs. MAGIC_ADMINS are the bot's
+// admins (util.isAdmin()).
 {
   codex_allowed_users: ["MAGIC_ADMINS"],
   codex_imagegen_allowed_users: ["MAGIC_ADMINS"],

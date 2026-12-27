@@ -56,7 +56,7 @@ class LLMChatConfigTests(unittest.TestCase):
             )
             is_admin.assert_not_awaited()
 
-    def test_sentinel_includes_is_admin_trusted_chat_behavior(self):
+    def test_the_sentinel_asks_is_admin(self):
         config = llm_chat_config.LLMChatConfig(("MAGIC_ADMINS",), ("MAGIC_ADMINS",))
         with mock.patch("uniborg.util.isAdmin", new=mock.AsyncMock(return_value=True)):
             self.assertTrue(

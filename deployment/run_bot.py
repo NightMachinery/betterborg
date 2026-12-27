@@ -142,8 +142,6 @@ def bot_env(name: str, environ: Mapping[str, str]) -> dict:
         Path(env.get("borg_run_dir") or f"{DEFAULT_RUN_ROOT}/{name}").expanduser()
     )
     env["borg_run_dir"] = run_dir
-    #: These bots run no commands on the host; to them, trusted chats still count.
-    env.setdefault("borg_admin_accounts_only", "0")
     for key, value in bot.defaults.items():
         env.setdefault(key, value.format(run_dir=run_dir))
     return env

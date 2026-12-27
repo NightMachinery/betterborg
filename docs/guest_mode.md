@@ -80,11 +80,8 @@ Each rule is enforced in code; this is why.
 - **Admin checks look at the caller only.** `util.isAdmin` treats an echo as
   never admin, and in a guest context counts only the caller's user id or
   username: a private trigger arrives with `out` set, and its "chat" is the
-  other participant. Outside guest mode the sender's user id decides too, by
-  default. Only with `borg_admin_accounts_only=0` (what
-  `deployment/run_bot.py` sets for its bots) is there chat-level trust
-  (`adminChats`, a chat's username), for groups and channels, and for a
-  private chat that is the sender's own.
+  other participant. Outside guest mode the sender's user id decides too; no
+  chat vouches for its members.
 - **Automation does not summon the shell.** Telegram finds the mention in
   plain text, so any message sent from the owner's account that starts with
   `@somebot .a …` would run as the owner, including a userbot's LLM answer

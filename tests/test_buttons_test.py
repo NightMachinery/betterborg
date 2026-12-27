@@ -159,10 +159,8 @@ class ShellButtonTests(unittest.IsolatedAsyncioTestCase):
             data=data,
             sender_id=sender_id,
             message_id=5,
-            #: One of `util.adminChats`: the chat must not vouch for the presser.
-            get_chat=AsyncMock(
-                return_value=SimpleNamespace(id=int(util.adminChats[0]))
-            ),
+            #: An admin's private chat: it must not vouch for the presser.
+            get_chat=AsyncMock(return_value=SimpleNamespace(id=ADMIN)),
             reply=AsyncMock(),
             answer=AsyncMock(),
         )

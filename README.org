@@ -297,12 +297,11 @@ bot with only the environment variables it needs and its own folder for the
 session and downloads. Which folders each bot writes, for a host that runs them
 as separate users, is in [[file:docs/bot_isolation.md][docs/bot_isolation.md]].
 
-** who may command the shell bot
+** who is an admin
 Commands count only from the admins' accounts, known by their user ids: the list
 in =uniborg/util.py=, or the file that =borg_admins_file= names (one id per
 line). A channel post, a message by the bot itself or via a bot, and membership
-of a chat give no rights. =borg_admin_accounts_only=0= brings back trusted chats;
-=deployment/run_bot.py= sets it for the bots that run no commands.
+of a chat give no rights. The same rule holds for every bot.
 
 ** formulas and file search
 =.tex FORMULA= (=stdplugins/tex2png.py=) answers with the formula as an image;
@@ -398,9 +397,7 @@ Telegram and confirm their identity. Numeric ID and =@username= entry also work.
 Phone-number lookup requires a Telegram user account and is not supported by
 the bot. New users start with Codex and images off; their saved model is preserved.
 In groups, reply to the add-user prompt. Roster controls require the caller to
-be a bot admin, independently of trusted-chat model grants.
-Disabled users remain listed; configured trusted-chat access
-still applies. Use =/codexUsers <user-id> <model-id>= to set a default
+be a bot admin. Disabled users remain listed. Use =/codexUsers <user-id> <model-id>= to set a default
 immediately. If Codex is unavailable, ordinary messages fall back to Gemini
 Flash with a notice, preserving the saved default.
 When the shared account's allowance runs out, the quota panel offers a one-tap

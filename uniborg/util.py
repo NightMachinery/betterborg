@@ -50,7 +50,6 @@ import shutil
 import signal
 import threading
 from uniborg import util
-from uniborg import env_switch
 from uniborg import guest_util
 from uniborg import request_limits
 from uniborg import shell_stream
@@ -226,17 +225,6 @@ if admins_injected:
         print(f"Admin added: {admin}", file=sys.stderr)
         admins.append(admin)
 
-#: On (the default), only the accounts in `admins` are admins, and a user account
-#: running the bot itself. Off, so is everybody who posts in `adminChats`, and
-#: every message the bot itself sent.
-admin_accounts_only = env_switch.env_switch("borg_admin_accounts_only")
-
-# Use chatids instead. Might need to prepend -100.
-adminChats = [
-    "1353500128",
-    "1185370891",  # HEART
-    "1600457131",  # This Anime Does not Exist
-]
 ##
 brish_count = int(os.environ.get("borg_brish_count", 16))
 #: Workers of the plugins' own pool (`plugin_brish`).
@@ -341,20 +329,11 @@ def restart_brishes():
 def admin_cmd(pattern, outgoing="Ignored", additional_admins=[]):
     # return events.NewMessage(outgoing=True, pattern=re.compile(pattern))
 
-    # chats doesn't work with this. (What if we prepend with -100?)
-    # return events.NewMessage(chats=adminChats, from_users=admins, forwards=False, pattern=re.compile(pattern))
-
     all_admins = admins + additional_admins
 
     def is_command(event) -> bool:
         message = getattr(event, "message", None)
-        #: A bot's own guest answer comes back as an outgoing message from
-        #: `borg.me`, with text the caller may have steered.
-        if guest_util.is_guest_answer(message):
-            return False
-        return not admin_accounts_only or _sent_by_admin(
-            event, msg=message, admins=all_admins
-        )
+        return _sent_by_admin(event, msg=message, admins=all_admins)
 
     # IDs should be an integer (not a string) or Telegram will assume they are phone numbers
     return events.NewMessage(
@@ -399,19 +378,6 @@ def _sent_by_admin(event, *, msg, admins) -> bool:
     sender = getattr(msg, "sender", None) or getattr(event, "sender", None)
     username = getattr(sender, "username", None)
     return sender_id in admins or (username is not None and username in admins)
-
-
-def _chat_may_grant_admin(chat, *, sender_id) -> bool:
-    """Whether `chat` may vouch for its members through `adminChats` or its username.
-
-    Groups and channels may. A private chat's "chat" is the other party: the
-    sender itself in a bot's DM, where vouching changes nothing, but someone
-    else in a userbot's DM or in a private guest chat, who must not vouch for
-    the sender.
-    """
-    if isinstance(chat, telethon.tl.types.User):
-        return chat.id == sender_id
-    return True
 
 
 def interact(local=None):
@@ -523,86 +489,19 @@ def embeda(locals_=None):
         IPython.start_ipython(user_ns=locals_)
 
 
-async def isAdmin(
-    event,
-    admins=admins,
-    adminChats=adminChats,
-    additional_admins=[],
-    msg=None,
-    *,
-    accounts_only: typing.Optional[bool] = None,
-):
+async def isAdmin(event, admins=admins, *, additional_admins=(), msg=None) -> bool:
     """Whether an admin sent EVENT's message (or MSG), or pressed its button.
 
-    ACCOUNTS_ONLY defaults to `admin_accounts_only`; see there.
+    The chat never counts, only the account; see `_sent_by_admin`.
     """
     try:
-        if additional_admins:
-            admins = admins + additional_admins
-
-        msg = msg or getattr(event, "message", None)
-        if admin_accounts_only if accounts_only is None else accounts_only:
-            return _sent_by_admin(event, msg=msg, admins=admins)
-
-        if guest_util.is_guest_answer(msg):
-            #: Our own guest answer, echoed back into a group: it is outgoing
-            #: and sent by us, but its text may be the caller's doing.
-            return False
-
-        sender = getattr(msg, "sender", None) if msg else None
-        sender = sender or getattr(event, "sender", None)
-        sender_username = getattr(sender, "username", None)
-
-        if guest_util.is_guest_message(msg) or guest_util.is_guest_event(event):
-            #: A guest query's trigger: only its sender counts. A private
-            #: trigger arrives with `out` set, and its chat is the other
-            #: participant, so neither says anything about the caller.
-            caller_id = (
-                guest_util.caller_id_of(msg)
-                if msg is not None
-                else getattr(event, "sender_id", None)
-            )
-            return caller_id in admins or (
-                sender_username is not None and sender_username in admins
-            )
-
-        sender_id = getattr(sender, "id", None) or getattr(event, "sender_id", None)
-        res = sender_id in admins or (
-            sender_username is not None and sender_username in admins
+        return _sent_by_admin(
+            event,
+            msg=msg or getattr(event, "message", None),
+            admins=[*admins, *additional_admins],
         )
-
-        #: What a bot wrote is nobody's command: its text may be a user's doing.
-        me = getattr(borg, "me", None)
-        if not getattr(me, "bot", False):
-            res = (
-                res
-                or getattr(sender, "is_self", False)
-                or bool(msg and getattr(msg, "out", False))
-            )
-
-        if event:
-            chat = None
-            try:
-                chat = await event.get_chat()
-            except:
-                pass
-
-            if chat and _chat_may_grant_admin(chat, sender_id=sender_id):
-                #: Doesnt work with private channels' links
-                res = (
-                    res
-                    or (str(chat.id) in adminChats)
-                    or (getattr(chat, "username", "NA") in admins)
-                )
-
-                # ix()
-                # embed(using='asyncio')
-                # embed2()
-
-        return res
-
-    except:
-        borg._logger.warn(traceback.format_exc())
+    except Exception:
+        borg._logger.warning(traceback.format_exc())
         return False
 
 

@@ -221,9 +221,7 @@ class CodexUsersTests(unittest.TestCase):
             llm_chat, "send_info_message", new=AsyncMock()
         ) as send:
             asyncio.run(llm_chat._show_codex_users(event))
-        self.assertIn(
-            "Trusted chats may grant additional access.", send.await_args.args[1]
-        )
+        self.assertNotIn("Trusted chats", send.await_args.args[1])
 
     def test_detail_shows_independent_grants_paused_images_and_fallback(self):
         roster_user = llm_chat_config.CodexUser(123, "Configured Name", False, True)
@@ -248,7 +246,6 @@ class CodexUsersTests(unittest.TestCase):
         self.assertIn("Personal Codex grant: off", text)
         self.assertIn("paused", text)
         self.assertIn(llm_chat._model_display_name(llm_chat.DEFAULT_MODEL), text)
-        self.assertIn("Trusted chats", text)
         self.assertIn("Chat model overrides", text)
 
     def test_detail_shows_exact_unknown_current_default(self):
@@ -1041,7 +1038,6 @@ class CodexUsersTests(unittest.TestCase):
                 llm_chat.TELEGRAM_TEXT_UTF16_LIMIT
                 - llm_chat.CODEX_USERS_PAYLOAD_MARGIN,
             )
-            self.assertTrue(text.endswith("Trusted chats may grant additional access."))
             self.assertTrue(entities)
 
             text_ids = [int(match) for match in re.findall(r"<code>(\d+)</code>", text)]

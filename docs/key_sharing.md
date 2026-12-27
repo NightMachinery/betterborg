@@ -84,10 +84,8 @@ Switched on, it moves Codex users on the default provider `openai` from Codex
 to the admin's key; when the key runs out of credit, their messages fall back
 to Codex ([openai_provider.md](openai_provider.md)).
 
-The request path decides Codex access per message, so trusted chats count. The
-`/keys` display only knows the personal Codex grant from the roster, so a user
-who has Codex only through a trusted chat does not see the admin share listed,
-though their requests in that chat use it.
+Codex access comes from the roster (`/codexUsers`) or from being a bot admin; no
+chat gives it. The `/keys` display only knows the roster's grant.
 
 ## Usage
 
