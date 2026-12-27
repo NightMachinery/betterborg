@@ -865,10 +865,12 @@ def _relayed(message) -> bool:
     """Whether someone or something other than the sender wrote `message`.
 
     A Business bot connected to an account sends in that account's name, with
-    the account as `from_id`, so its messages would pass for the owner's.
+    the account as `from_id`, so its messages would pass for the owner's. A post
+    in a channel counts for nobody, even where Telegram shows who wrote it.
     """
     return bool(
         message.fwd_from
+        or getattr(message, "post", False)
         or message.via_bot_id
         or getattr(message, "via_business_bot_id", None)
     )
