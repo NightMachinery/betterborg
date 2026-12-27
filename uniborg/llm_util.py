@@ -406,10 +406,9 @@ def create_attachments_from_dir(directory: Path) -> list[llm.Attachment]:
     """
     Scans a directory for files and creates a list of llm.Attachment objects.
 
-    It uses a predefined MIME_TYPE_MAP to handle common audio/video types
-    by reading their binary content directly. For all other file types (e.g.,
-    images), it creates an attachment by path, allowing the `llm` library
-    to infer the type.
+    The attachments name their files and hold no content, as a file may be
+    large. MIME_TYPE_MAP gives the type of common audio and video files; the
+    `llm` library infers the others.
 
     Args:
         directory: The Path object of the directory to scan.
@@ -425,27 +424,11 @@ def create_attachments_from_dir(directory: Path) -> list[llm.Attachment]:
         if not filepath.is_file():
             continue
 
-        lower_filename = filepath.name.lower()
-        handled_explicitly = False
-
-        for extension, mime_type in MIME_TYPE_MAP.items():
-            if lower_filename.endswith(extension):
-                try:
-                    with open(filepath, "rb") as f:
-                        content = f.read()
-                    attachments.append(llm.Attachment(content=content, type=mime_type))
-                    handled_explicitly = True
-                    break  # Move to the next file
-                except IOError as e:
-                    print(f"Error reading file {filepath} for explicit MIME type: {e}")
-                    # Mark as handled to prevent fallback, but skip adding it
-                    handled_explicitly = True
-                    break
-
-        if not handled_explicitly:
-            # Fallback for images and other file types.
-            # llm.Attachment(path=...) is smart enough to handle these.
-            attachments.append(llm.Attachment(path=str(filepath)))
+        attachments.append(
+            llm.Attachment(
+                path=str(filepath), type=MIME_TYPE_MAP.get(filepath.suffix.lower())
+            )
+        )
 
     return attachments
 

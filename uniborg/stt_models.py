@@ -18,12 +18,12 @@ import base64
 from dataclasses import dataclass, field
 from pathlib import Path
 import tempfile
-from typing import Dict, List, Optional, Sequence
+from typing import Dict, List, Optional, Sequence, Union
 
 import httpx
 import llm
 
-from uniborg import ffmpeg
+from uniborg import ffmpeg, request_limits
 from uniborg.constants import (
     GPT_ASTRA,
     GEMINI_FLASH_2_5,
@@ -150,6 +150,11 @@ TRANSCRIBE_TIMEOUT_SECONDS = 600
 #: Telegram voice notes are Ogg Opus already; anything else is converted.
 PASSTHROUGH_AUDIO_TYPES = {"audio/ogg"}
 AUDIO_BITRATE = "48k"
+#: Ten hours, the longest that `ffmpeg` keeps, are 54 MB.
+LONG_AUDIO_BITRATE = "12k"
+#: The files of one request. They travel inside it, in Base64, and Gemini takes
+#: 100 MB of that: https://ai.google.dev/gemini-api/docs/file-input-methods
+REQUEST_MAX_BYTES = 70 * request_limits.MB
 
 
 class GeminiApiError(Exception):
@@ -194,14 +199,16 @@ def has_sound(attachment) -> bool:
     return _mime_type(attachment).startswith(("audio/", "video/"))
 
 
-async def _to_ogg_opus(source: Path, target: Path) -> bool:
+async def _to_ogg_opus(
+    source: Path, target: Path, *, bitrate: str = AUDIO_BITRATE
+) -> bool:
     """Converts SOURCE's audio track to mono Ogg Opus; False when it has none."""
     result = await ffmpeg.convert(
         source,
         target,
         output_options=(
             *("-vn", "-ac", "1"),
-            *("-c:a", "libopus", "-b:a", AUDIO_BITRATE),
+            *("-c:a", "libopus", "-b:a", bitrate),
         ),
     )
     if result.returncode == 0:
@@ -212,6 +219,67 @@ async def _to_ogg_opus(source: Path, target: Path) -> bool:
     ):
         return False
     raise RuntimeError(f"ffmpeg could not convert {source.name}: {result.stderr}")
+
+
+def file_size(attachment) -> int:
+    """The bytes of ATTACHMENT, without reading its file."""
+    if attachment.path:
+        return Path(attachment.path).stat().st_size
+    return len(attachment.content or b"")
+
+
+def total_size(attachments) -> int:
+    return sum(map(file_size, attachments))
+
+
+class FilesTooLargeError(Exception):
+    """The files do not fit one request, even as sound alone; for the user."""
+
+    def __init__(self, *, limit: int):
+        super().__init__(
+            f"These files are too large for one request (at most {limit // request_limits.MB}"
+            " MB after I take the sound of the videos). Send them one by one, or in parts."
+        )
+
+
+@dataclass(frozen=True)
+class FittedFiles:
+    attachments: list
+    #: Whether a video was left out but for its sound.
+    unseen_video: bool = False
+
+
+async def fit_request(
+    attachments, *, folder: Union[str, Path], max_bytes: int = REQUEST_MAX_BYTES
+) -> FittedFiles:
+    """ATTACHMENTS, with the sound of the largest in place of them if need be.
+
+    Files of up to MAX_BYTES together are left alone. The sound, as Ogg Opus, is
+    written to FOLDER, so that no large file is ever read into memory. Raises
+    `FilesTooLargeError` when that is not enough.
+    """
+    fitted = list(attachments)
+    unseen_video = False
+    for bitrate in (AUDIO_BITRATE, LONG_AUDIO_BITRATE):
+        largest_first = sorted(
+            range(len(fitted)), key=lambda i: file_size(fitted[i]), reverse=True
+        )
+        for index in largest_first:
+            if total_size(fitted) <= max_bytes:
+                break
+            attachment = fitted[index]
+            if not (attachment.path and has_sound(attachment)):
+                continue
+            target = Path(folder) / f"{index}_{bitrate}.ogg"
+            if not await _to_ogg_opus(Path(attachment.path), target, bitrate=bitrate):
+                continue
+            if target.stat().st_size >= file_size(attachment):
+                continue
+            unseen_video |= _mime_type(attachment).startswith("video/")
+            fitted[index] = llm.Attachment(path=str(target), type="audio/ogg")
+    if total_size(fitted) > max_bytes:
+        raise FilesTooLargeError(limit=max_bytes)
+    return FittedFiles(attachments=fitted, unseen_video=unseen_video)
 
 
 async def ogg_opus_bytes(data: bytes) -> Optional[bytes]:

@@ -14,7 +14,7 @@ from uniborg import prompts, stt_models
 from uniborg import antigravity, antigravity_telegram, stt_providers
 from uniborg import chatgpt_plan, codex_aliases, key_sharing, llm_chat_config
 from uniborg import openai_providers
-from uniborg import request_limits
+from uniborg import ffmpeg, request_limits
 from uniborg.storage import UserStorage
 from uniborg.constants import (
     GPT_ASTRA,
@@ -40,6 +40,7 @@ import contextlib
 from contextvars import ContextVar
 import json
 import re
+import tempfile
 import time
 from datetime import datetime
 from pathlib import Path
@@ -51,7 +52,7 @@ from telethon.tl.types import (
 )
 from pydantic import BaseModel, Field
 from typing import Any, List, Optional
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 # --- Bot Commands Registration ---
 BOT_COMMANDS = [
@@ -1044,10 +1045,60 @@ def format_transcription(
     return "\n\n".join(output_parts)
 
 
+#: A request holds its files several times over while it is built and sent, so
+#: only one with more than this runs at a time, whoever sent it.
+LARGE_REQUEST_BYTES = 50 * request_limits.MB
+_LARGE_REQUESTS = asyncio.Semaphore(1)
+UNSEEN_VIDEO_NOTE = "The files are large, so I only used the sound of the videos."
+
+
 async def run_stt_job(
     job: SttJob, *, user_id: int, status_message, italics_marker: str = "__"
 ) -> Transcription:
-    """Transcribes JOB, showing retry progress on STATUS_MESSAGE."""
+    """Transcribes JOB, showing retry progress on STATUS_MESSAGE.
+
+    Files too large for one request are replaced by their sound first.
+    """
+    with (
+        ffmpeg.for_user(user_id),
+        tempfile.TemporaryDirectory(prefix="stt_sound_") as folder,
+    ):
+        unseen_video = False
+        if stt_models.total_size(job.attachments) > stt_models.REQUEST_MAX_BYTES:
+            async with SttProgress(
+                status_message, italics_marker=italics_marker
+            ) as progress:
+                progress.show("🎙 Extracting the sound")
+                try:
+                    fitted = await stt_models.fit_request(
+                        job.attachments, folder=folder
+                    )
+                except stt_models.FilesTooLargeError as exc:
+                    raise SttRequestError(str(exc)) from None
+            job = replace(job, attachments=fitted.attachments)
+            unseen_video = fitted.unseen_video
+        large = stt_models.total_size(job.attachments) > LARGE_REQUEST_BYTES
+        if large and _LARGE_REQUESTS.locked() and status_message is not None:
+            await _show_stt_status(
+                status_message,
+                f"{italics_marker}🎙 Waiting for another large request…{italics_marker}",
+            )
+        async with _LARGE_REQUESTS if large else contextlib.nullcontext():
+            transcription = await _run_fitted_stt_job(
+                job,
+                user_id=user_id,
+                status_message=status_message,
+                italics_marker=italics_marker,
+            )
+    if unseen_video:
+        note = f"{italics_marker}{UNSEEN_VIDEO_NOTE}{italics_marker}"
+        transcription = replace(transcription, text=f"{transcription.text}\n\n{note}")
+    return transcription
+
+
+async def _run_fitted_stt_job(
+    job: SttJob, *, user_id: int, status_message, italics_marker: str
+) -> Transcription:
     if job.provider == stt_providers.OPENAI:
         return await _run_gpt_job(
             job,

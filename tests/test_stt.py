@@ -16,6 +16,7 @@ import unittest
 from unittest.mock import AsyncMock, patch
 
 import httpx
+import llm
 from telethon import errors, types
 from telethon._updates import EntityCache
 
@@ -71,7 +72,7 @@ class LlmSttTests(unittest.TestCase):
         *,
         api_key="key",
         outcome=json.dumps({"transcription": "hello", "output_type": "transcript"}),
-        attachments=("a.ogg",),
+        attachments=(llm.Attachment(content=b"OggS", type="audio/ogg"),),
         model=None,
         choice=stt_models.AUTO,
         speech=None,

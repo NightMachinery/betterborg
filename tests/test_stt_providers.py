@@ -427,7 +427,7 @@ class ProviderWorkflowTests(unittest.IsolatedAsyncioTestCase):
         stt.set_model_choice(7, "gemini/gemini-3.5-flash")
         with (
             patch.object(
-                stt.llm_util, "create_attachments_from_dir", return_value=[object()]
+                stt.llm_util, "create_attachments_from_dir", return_value=[SimpleNamespace(path=None, content=b"x")]
             ),
             patch.object(stt.stt_models, "load_media_model") as load,
         ):
