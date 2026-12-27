@@ -45,8 +45,8 @@ new key updates every share, and deleting it pauses them.
 
 A new share is off until the recipient turns it on, with the **Use this key**
 button of the message they get or in `/keys`, because their messages and files
-then go to the owner's account. If the bot cannot write to the recipient, the
-owner is told so. `/start` names the owner when a shared key is the first in the
+then go to the owner's account. A user can offer keys five times a day, since each
+offer sends a message. `/start` names the owner when a shared key is the first in the
 chain. A recipient who uses a share is told when it ends.
 
 An owner who names a recipient by numeric id sees only that id until the

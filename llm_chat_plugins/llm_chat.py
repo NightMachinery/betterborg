@@ -9939,6 +9939,14 @@ def _share_recipient_name(share: key_sharing.KeyShare) -> str:
     return f"user {share.recipient_id}"
 
 
+#: Each offer sends a message to somebody who may not have asked for it.
+KEY_OFFERS_PER_DAY = 5
+_KEY_OFFERS = guest_util.CallLimiter(
+    window_seconds=24 * 3600,
+    backend=guest_util.redis_counter_backend(redis_util.get_redis),
+)
+
+
 async def _notify_key_recipient(recipient_id: int, text: str, *, buttons=None) -> bool:
     """Tell RECIPIENT_ID; False for a user the bot cannot write to."""
     try:
@@ -9982,6 +9990,16 @@ async def _keys_press_handler(event, data: str):
         if not llm_db.get_api_key(user_id=event.sender_id, service=service):
             await event.answer("You no longer have that key.", alert=True)
             return
+        if not await _KEY_OFFERS.allow(
+            f"keyoffer:{event.sender_id}", limit=KEY_OFFERS_PER_DAY
+        ):
+            await event.edit(
+                f"{BOT_META_INFO_PREFIX}Not shared: you can offer keys "
+                f"{KEY_OFFERS_PER_DAY} times a day. Please try again tomorrow.",
+                buttons=None,
+                parse_mode=None,
+            )
+            return
         if not key_sharing.share_key(
             owner_id=event.sender_id, recipient_id=recipient_id, service=service
         ):
@@ -9995,7 +10013,7 @@ async def _keys_press_handler(event, data: str):
         source_data = f"{recipient_id}:{service}:" + _source_code(
             key_sharing.token_for(key_sharing.SHARE, event.sender_id)
         )
-        told = await _notify_key_recipient(
+        await _notify_key_recipient(
             recipient_id,
             f"{_user_display_name(event.sender_id)} ({event.sender_id}) offers you "
             f"their {_service_name(service)} API key. If you accept, your requests "
@@ -10015,14 +10033,9 @@ async def _keys_press_handler(event, data: str):
         )
         await event.edit(
             f"{BOT_META_INFO_PREFIX}Your {_service_name(service)} key is offered to "
-            f"{pending['name']}. "
-            + (
-                "They use it once they accept."
-                if told
-                else "I could not tell them: they have to start this bot first, "
-                "and can then turn the key on in /keys."
-            )
-            + " Manage it in /keys.",
+            f"{pending['name']}. They use it once they accept. If they got no "
+            "message from me, they have to start this bot first, and can then turn "
+            "the key on in /keys. Manage it in /keys.",
             buttons=None,
             parse_mode=None,
         )

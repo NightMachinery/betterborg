@@ -436,6 +436,7 @@ class ShareOfferTests(unittest.TestCase):
             (plugin, "send_info_message", self.info),
             (plugin, "logger", logging.getLogger("test.share")),
             (plugin, "BOT_ID", 1),
+            (plugin, "_KEY_OFFERS", guest_util.CallLimiter(window_seconds=86400)),
             (plugin, "_roster_codex_access", lambda user_id: False),
             (plugin, "_user_display_name", lambda user_id: f"Name{user_id}"),
         ):
@@ -479,10 +480,29 @@ class ShareOfferTests(unittest.TestCase):
         asyncio.run(plugin._keys_press_handler(event, data))
         self.assertEqual([c.owner_id for c in self.chain()], [self.owner])
 
-    def test_the_owner_learns_when_the_recipient_cannot_be_told(self):
+    def test_the_answer_is_the_same_when_the_recipient_cannot_be_told(self):
+        told = self.offer()
+        key_sharing.revoke_share(
+            owner_id=self.owner, recipient_id=self.recipient, service="gemini"
+        )
         self.borg.send_message.side_effect = RuntimeError("no such chat")
-        self.assertIn("could not tell them", self.offer())
+        self.assertEqual(self.offer(), told)
+        self.assertIn("start this bot first", told)
         self.assertEqual(self.chain(), [])
+
+    def test_a_user_can_make_a_few_offers_a_day(self):
+        for _ in range(plugin.KEY_OFFERS_PER_DAY):
+            self.assertIn("once they accept", self.offer())
+            key_sharing.revoke_share(
+                owner_id=self.owner, recipient_id=self.recipient, service="gemini"
+            )
+        self.assertIn("Not shared", self.offer())
+        self.assertEqual(self.borg.send_message.await_count, plugin.KEY_OFFERS_PER_DAY)
+        self.assertFalse(
+            key_sharing.revoke_share(
+                owner_id=self.owner, recipient_id=self.recipient, service="gemini"
+            )
+        )
 
     def test_an_id_shows_no_name_before_the_recipient_accepts(self):
         name = f"Name{self.recipient}"
