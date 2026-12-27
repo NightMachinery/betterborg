@@ -2,15 +2,20 @@
 # License, v. 2.0. If a copy of the MPL was not distributed with this
 # file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
+import os
+
+#: Files that the bot writes are its user's alone. The shells keep the umask it
+#: was started with (`util.SHELL_UMASK`), as commands may write files for others.
+os.environ.setdefault("borg_shell_umask", f"{os.umask(0o077):03o}")
+
 import logging
 import asyncio
-import os
 import os.path
 from pathlib import Path
 import sys
 import socks
 from uniborg import Uniborg, shell_stream
-from uniborg.util import executor
+from uniborg.util import executor, require_brish_quoting
 from watchfiles import awatch, Change
 from brish import zp
 
@@ -28,6 +33,9 @@ async def borg_init(background_mode=True):
     proxy_port = os.environ.get("borgp")
     log_chat = os.environ.get("borg_log_chat", None)
     plugin_path = os.environ.get("borg_plugin_path", "stdplugins")
+    shell_p = Path(plugin_path).name == "stdplugins"
+    if shell_p:
+        require_brish_quoting()
     session = os.environ.get("borg_session", "stdborg")
     if proxy_port != None:
         proxy = (socks.SOCKS5, "127.0.0.1", int(proxy_port))
@@ -42,7 +50,7 @@ async def borg_init(background_mode=True):
     print(
         f"""Borg created!\nme: {borg.me.first_name or ""} {borg.me.last_name or ""} (@{borg.me.username or "NA"})"""
     )
-    if Path(plugin_path).name == "stdplugins":
+    if shell_p:
         #: It starts a zsh, which only the shell bot has a use for.
         zp("((${{+functions[bell-batman-cave-open]}})) && bell-batman-cave-open")
 

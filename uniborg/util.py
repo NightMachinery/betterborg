@@ -37,6 +37,7 @@ from IPython.terminal.ipapp import load_default_config
 from aioify import aioify
 import functools
 from functools import partial
+import importlib.util
 import inspect
 import uuid
 import asyncio
@@ -268,7 +269,25 @@ def brish_server_cleanup(brish_server):
         brish_server.cleanup()
 
 
-BRISH_BOOT_CMD = "export JBRISH=y ; unset FORCE_INTERACTIVE"
+def _shell_umask(environ=os.environ) -> typing.Optional[int]:
+    value = environ.get("borg_shell_umask")
+    return int(value, 8) if value else None
+
+
+#: The umask of users' commands, set by `stdborg.py`; None leaves the bot's own.
+SHELL_UMASK = _shell_umask()
+BRISH_BOOT_CMD = "export JBRISH=y ; unset FORCE_INTERACTIVE" + (
+    "" if SHELL_UMASK is None else f" ; umask {SHELL_UMASK:03o}"
+)
+
+
+def require_brish_quoting(find_spec=importlib.util.find_spec) -> None:
+    """Stops a bot whose brish cannot quote every value safely (before 0.4.0)."""
+    if find_spec("brish.quoting") is None:
+        raise RuntimeError(
+            "This brish is too old to run commands safely; install brish>=0.4.1."
+        )
+
 
 #: The shell's pool: `.a`, `.af` and the guest shell run here. The shell plugin
 #: starts it when it loads (`init_brishes`), so bots without a shell run no zsh.
@@ -593,6 +612,10 @@ async def run_and_get(
             dled_path = await a.download_media(
                 message=guest_util.download_target(z), file=dled_path
             )
+            if dled_path and SHELL_UMASK is not None:
+                #: Its folder is private. A command that copies the file out of
+                #: there, for a web server say, copies the mode too.
+                os.chmod(dled_path, 0o666 & ~SHELL_UMASK)
             dled_files.append((dled_path, _FileState.of(dled_path), dled_file_name))
 
     if messages is not None:
@@ -869,6 +892,7 @@ async def simple_run_capture(
         stdin=subprocess.DEVNULL,
         stderr=subprocess.STDOUT,
         stdout=subprocess.PIPE,
+        umask=-1 if SHELL_UMASK is None else SHELL_UMASK,
     )
     return CommandResult(output=sp.stdout, retcode=sp.returncode)
 
@@ -984,6 +1008,7 @@ async def _stream_zsh(*, cwd, command, job) -> typing.Optional[CommandResult]:
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
+        umask=-1 if SHELL_UMASK is None else SHELL_UMASK,
         start_new_session=True,
     )
     loop = asyncio.get_running_loop()

@@ -1,4 +1,9 @@
+import os
 import sys
+
+#: As in stdborg.py.
+os.environ.setdefault("borg_shell_umask", f"{os.umask(0o077):03o}")
+
 import uvicorn
 from uvicorn.config import LOGGING_CONFIG
 

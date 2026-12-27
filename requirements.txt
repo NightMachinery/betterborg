@@ -12,7 +12,7 @@ fastapi
 pydantic_settings
 uvicorn[standard]
 
-brish
+brish>=0.4.1
 youtube-dl
 
 nest_asyncio
