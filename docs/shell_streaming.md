@@ -467,7 +467,9 @@ a running command's output while it runs. The code is in
    output in it through a `PacedEditor`, whenever the output or the job's
    state changes, at the preview's pace, until the command ends.
 5. The final takes the preview's place, as the caller's final mode says
-   (below), and the files follow.
+   (below), and the files follow. Only regular files are sent: an unpacked
+   archive may hold a symlink to any file of the account. The reply names the
+   links it skipped (`util.output_files`); `cp -L` makes a copy that is sent.
 
 The pump is the only reader of `job.output.changed`; it passes each change on
 to `follow`. That way it also sees a job **dropped** while it waited for a

@@ -1265,12 +1265,22 @@ def _plain_answer(output, *, footer_lines, limit=GUEST_TEXT_LIMIT):
     return f"{body}\n\n{footer}" if footer else body
 
 
-def _free_output_path(cwd):
-    """Where the whole output goes in CWD, never over a file the command made."""
+def _write_output(output, *, cwd):
+    """Writes the whole output to a new file in CWD.
+
+    Never over a file the command made, nor through a link it left.
+    """
     path = Path(cwd, GUEST_OUTPUT_FILE)
-    if not path.exists():
-        return path
-    return path.with_name(f"{path.stem}-{uuid.uuid4().hex[:8]}{path.suffix}")
+    other = path.with_name(f"{path.stem}-{uuid.uuid4().hex[:8]}{path.suffix}")
+    for candidate in (path, other):
+        try:
+            #: "x" is O_CREAT | O_EXCL, which fails on any link, even a broken one.
+            with candidate.open("x") as file:
+                file.write(output)
+            return
+        except FileExistsError:
+            continue
+    raise FileExistsError(f"{path.name} and {other.name} both exist")
 
 
 async def _send_files_to_dm(caller_id, *, request, files):
@@ -1417,12 +1427,12 @@ async def _run_guest_shell(query, request, answer):
         else:
             output = await _shown_output(result, job=job, render=render)
             output = output.strip() or f"The process exited {result.retcode}."
-        truncated = (
-            tg_format.utf16_len(output) > GUEST_TEXT_LIMIT - GUEST_FOOTER_RESERVE
-        )
+        links_note = util.output_files(cwd).note
+        reserve = GUEST_FOOTER_RESERVE + tg_format.utf16_len(links_note or "")
+        truncated = tg_format.utf16_len(output) > GUEST_TEXT_LIMIT - reserve
         if truncated:
-            _free_output_path(cwd).write_text(output)
-        files = sorted(p for p in Path(cwd).glob("*") if not p.is_dir())
+            _write_output(output, cwd=cwd)
+        files = util.output_files(cwd).files
 
         footer_lines = []
         sent = []
@@ -1441,9 +1451,9 @@ async def _run_guest_shell(query, request, answer):
                 footer_lines.append(error)
         if truncated:
             footer_lines.append("✂️ Output truncated; the full output is a file.")
-        note = guest_util.album_note(query)
-        if note:
-            footer_lines.append(note)
+        for note in (links_note, guest_util.album_note(query)):
+            if note:
+                footer_lines.append(note)
 
         #: A caption holds far less than a text answer; attaching must not cut
         #: output that the text answer would show whole.

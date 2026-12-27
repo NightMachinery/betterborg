@@ -296,6 +296,29 @@ class GuestShellTests(_GuestTestCase):
             any(n.startswith("output-") and n.endswith(".txt") for n in names)
         )
 
+    def test_the_whole_output_is_never_written_through_a_link(self):
+        target = Path(self.dl_base, "target")
+        self._run(
+            _query(
+                f"@{BOT_USERNAME} .aa ln -s {target} output.txt;"
+                " printf 'y%.0s' $(seq 5000)"
+            )
+        )
+
+        self.assertFalse(target.exists())
+        ((_, (name,)),) = self.uploads
+        self.assertRegex(name, r"^output-\w+\.txt$")
+        self.assertIn("Skipped 1 symlink(s): output.txt", self.edits[-1]["text"])
+
+    def test_a_link_is_not_sent_and_the_answer_says_so(self):
+        self.dm_media = True
+        self._run(_query(f"@{BOT_USERNAME} .aa ln -s /etc/hostname f; printf done"))
+
+        self.assertEqual(self.uploads, [])
+        (final,) = self.edits
+        self.assertNotIn("media", final)
+        self.assertIn("Skipped 1 symlink(s): f.", final["text"])
+
     def test_a_failed_attachment_falls_back_to_the_text_answer(self):
         self.dm_media = True
         _FakeEditor.fail_media = True

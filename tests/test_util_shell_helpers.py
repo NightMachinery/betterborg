@@ -4,7 +4,7 @@ from pathlib import Path
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from brish import Brish
 
@@ -167,6 +167,45 @@ class UploadOutputFilesTests(_BorgTestCase):
         self.assertEqual(kwargs["voicenote-x.ogg"]["reply_to"], 9)
         self.assertEqual([m.name for m in sent], ["voicenote-x.ogg"])
         self.assertEqual(errors, ["failed"])
+
+    def test_links_and_folders_are_never_sent(self):
+        folder = Path(self.cwd)
+        self._files("a.txt")
+        secret = folder.parent / f"{folder.name}-secret"
+        secret.write_text("secret")
+        self.addCleanup(secret.unlink)
+        (folder / "to-folder").symlink_to(folder)
+        links = [folder / "b.txt", folder / "broken.txt"]
+        links[0].symlink_to(secret)
+        links[1].symlink_to(folder / "none")
+
+        for album_mode in (True, False):
+            for paths in (links, folder.glob("*")):
+                asyncio.run(
+                    util.upload_output_files(
+                        42, paths, album_mode=album_mode, on_error=None
+                    )
+                )
+        self.assertEqual([names for _, names, _ in self.borg.sends], ["a.txt"] * 2)
+
+        left = util.output_files(folder)
+        self.assertEqual((left.files, left.links), ([folder / "a.txt"], links))
+        self.assertIn("2 symlink(s): b.txt, broken.txt.", left.note)
+        self.assertIn("cp -L", left.note)
+
+    def test_the_note_about_links_is_short_and_printable(self):
+        self._files("a.txt")
+        folder = Path(self.cwd)
+        self.assertIsNone(util.output_files(folder).note)
+        for i in range(9):
+            (folder / f"{i}\n\u202e{'x' * 100}").symlink_to(folder / "a.txt")
+
+        note = util.output_files(folder).note
+
+        self.assertIn("Skipped 9 symlink(s): 0__xxx", note)
+        self.assertIn(" and 4 more.", note)
+        self.assertNotIn("\n", note)
+        self.assertLess(len(note), 400)
 
     def test_a_cancel_mid_upload_propagates_and_is_not_reported(self):
         #: The client disconnecting cancels the handler during a send.
@@ -371,6 +410,20 @@ class RunAndUploadTests(_BorgTestCase):
         asyncio.run(util.run_and_upload(event=event, to_await=to_await))
 
         self.assertEqual(len(ran), 1)
+        self.assertEqual(self.reports, [])
+
+    def test_the_chat_hears_about_a_skipped_link(self):
+        event = self._event()
+        event.reply = AsyncMock()
+
+        async def to_await(*, cwd, event):
+            Path(cwd, "notes.txt").symlink_to("/etc/hostname")
+
+        asyncio.run(util.run_and_upload(event=event, to_await=to_await))
+
+        (note,) = event.reply.await_args.args
+        self.assertIn("notes.txt", note)
+        self.assertIsNone(event.reply.await_args.kwargs["parse_mode"])
         self.assertEqual(self.reports, [])
 
     def test_a_failure_is_still_reported(self):

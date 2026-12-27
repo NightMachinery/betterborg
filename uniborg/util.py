@@ -762,26 +762,67 @@ async def send_files(chat, files, **kwargs):
     return sent
 
 
+def is_own_file(path: Path) -> bool:
+    """Whether PATH is a regular file itself, not a link to one."""
+    return not path.is_symlink() and path.is_file()
+
+
+@dataclass(frozen=True)
+class OutputFiles:
+    """What a command left at the top of its folder, by name."""
+
+    files: list
+    #: Links that lead to no folder. They are never sent: an unpacked archive
+    #: may hold one to any file of this account.
+    links: list
+
+    @property
+    def note(self) -> typing.Optional[str]:
+        """What to say about the links, as plain text."""
+        if not self.links:
+            return None
+        names = [
+            request_limits.safe_file_name(link.name)[:LINK_NAME_LIMIT]
+            for link in self.links[:LINK_NAMES]
+        ]
+        more = len(self.links) - len(names)
+        return (
+            f"⚠️ Skipped {len(self.links)} symlink(s): {', '.join(names)}"
+            + (f" and {more} more" if more else "")
+            + ". `cp -L` makes a copy of what a link leads to, which is sent."
+        )
+
+
+LINK_NAMES = 5
+LINK_NAME_LIMIT = 40
+
+
+def output_files(cwd) -> OutputFiles:
+    """The regular files, and the links, at the top of the folder CWD."""
+    paths = sorted(Path(cwd).glob("*"))
+    return OutputFiles(
+        files=[path for path in paths if is_own_file(path)],
+        links=[path for path in paths if path.is_symlink() and not path.is_dir()],
+    )
+
+
 async def upload_output_files(chat, files, *, album_mode, reply_to=None, on_error):
     """Uploads the files a command left behind to `chat`. Returns the sent messages.
 
     With `album_mode`, and unless there is exactly one file, the files go out
     in one album per extension (`send_files`). Otherwise they go one at a time
     as replies to `reply_to`, and a name prefix picks how: `voicenote-`,
-    `videonote-`, `fdoc-` (as a document) or `streaming-`. Directories are
-    skipped. `on_error()` is awaited, inside the `except`, for each failed send;
-    a cancel propagates, unreported, in both modes.
+    `videonote-`, `fdoc-` (as a document) or `streaming-`. Whatever is no
+    regular file (a folder, a link) is skipped. `on_error()` is awaited, inside
+    the `except`, for each failed send; a cancel propagates, unreported, in both
+    modes.
     """
-    files = list(files)
+    files = sorted(p for p in files if is_own_file(p))
     if album_mode and len(files) != 1:
-        files = [p.absolute() for p in files if not p.is_dir()]
-        return await send_files(chat, files)
+        return await send_files(chat, [p.absolute() for p in files])
 
     sent = []
-    files.sort()
     for p in files:
-        if p.is_dir():  # and not any(s in p.name for s in ('.torrent', '.aria2')):
-            continue
         file_add = p.absolute()
         base_name = str(await os_aio.path.basename(file_add))
         voice_note = base_name.startswith("voicenote-")
@@ -845,13 +886,16 @@ async def run_and_upload(
         cwd = await run_and_get(
             event=event, to_await=to_await, cwd=cwd or None, max_bytes=max_bytes
         )
+        left = output_files(cwd)
         await upload_output_files(
             chat,
-            Path(cwd).glob("*"),
+            left.files,
             album_mode=album_mode,
             reply_to=event.message,
             on_error=partial(handle_exc, event, reply_exc),
         )
+        if left.note:
+            await event.reply(left.note, parse_mode=None, link_preview=False)
     except asyncio.CancelledError:
         #: A cancel (the client disconnecting, say) is not the request's
         #: failure: reporting it would send a traceback through a closing
