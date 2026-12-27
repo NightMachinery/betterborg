@@ -2,9 +2,12 @@
 
 import asyncio
 import contextlib
+from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Sequence, Union
+from typing import Optional, Sequence, Union
+
+from uniborg import request_limits
 
 #: Longer sound is cut; Gemini takes at most 9.5 hours per request.
 MAX_SECONDS = 10 * 60 * 60
@@ -13,6 +16,24 @@ TIMEOUT = 5 * 60
 KILL_GRACE = 3  # seconds
 #: Conversions at a time, in one bot.
 _SLOTS = asyncio.Semaphore(2)
+#: And of one user, who else could take both.
+_USER_SLOTS = request_limits.UserSlots(1)
+_user: ContextVar[Optional[int]] = ContextVar("ffmpeg_user", default=None)
+
+
+@contextlib.contextmanager
+def for_user(user_id: int):
+    """The conversions inside, and in tasks started there, are USER_ID's."""
+    token = _user.set(user_id)
+    try:
+        yield
+    finally:
+        _user.reset(token)
+
+
+def _user_slot():
+    user_id = _user.get()
+    return contextlib.nullcontext() if user_id is None else _USER_SLOTS.wait(user_id)
 
 
 class FfmpegError(RuntimeError):
@@ -52,7 +73,7 @@ async def convert(
     SOURCE can only refer to local files, so a playlist opens no connection.
     A cancelled or slow ffmpeg is stopped; a slow one raises FfmpegError.
     """
-    async with _SLOTS:
+    async with _user_slot(), _SLOTS:
         try:
             process = await asyncio.create_subprocess_exec(
                 "ffmpeg",

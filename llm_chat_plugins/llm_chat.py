@@ -150,6 +150,7 @@ from uniborg.llm_util import (
     AUTO_DELETE_TIME,
     send_info_message as send_info_message_generic,
 )
+from uniborg import ffmpeg
 from uniborg import tts_util
 from uniborg import history_util
 from uniborg.history_util import LAST_N_MAX
@@ -15971,12 +15972,13 @@ async def chat_handler(
     token = _CHAT_REQUEST_TASK.set(task)
     add_active_llm_task(event.sender_id, task)
     try:
-        return await _chat_handler(
-            event,
-            forced_model=forced_model,
-            forced_effort=forced_effort,
-            notes=notes,
-        )
+        with ffmpeg.for_user(event.sender_id):
+            return await _chat_handler(
+                event,
+                forced_model=forced_model,
+                forced_effort=forced_effort,
+                notes=notes,
+            )
     finally:
         remove_active_llm_task(event.sender_id, task)
         _CHAT_REQUEST_TASK.reset(token)
@@ -17105,7 +17107,8 @@ async def guest_chat_handler(query) -> None:
             await _guest_note(query, CHAT_SLOTS_TAKEN)
         return
     try:
-        await _answer_guest(query, event, plan=plan)
+        with ffmpeg.for_user(event.sender_id):
+            await _answer_guest(query, event, plan=plan)
     finally:
         if slot_p:
             CHAT_SLOTS.leave(event.sender_id)

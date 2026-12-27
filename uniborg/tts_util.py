@@ -263,11 +263,12 @@ async def generate_tts_audio(
                 await f.write(combined_audio_data)
 
         # Convert WAV to OGG with Opus codec for Telegram
-        await _convert_wav_to_ogg(
-            wav_filename,
-            ogg_filename,
-            lead_in_ms=0 if delivery is None else LEAD_IN_MS,
-        )
+        with ffmpeg.for_user(user_id):
+            await _convert_wav_to_ogg(
+                wav_filename,
+                ogg_filename,
+                lead_in_ms=0 if delivery is None else LEAD_IN_MS,
+            )
 
         return ogg_filename
 
