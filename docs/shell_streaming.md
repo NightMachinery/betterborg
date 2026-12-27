@@ -270,7 +270,7 @@ says whether the installed one does):
 5. `cd /tmp` runs after the `with` block. After `exit N` in a non-fork
    command, or a 9001 (a worker that brish had to SIGKILL), it raises
    BrishWorkerDiedException and the result stands; a worker that was gone
-   before the command ran gets one retry (6b60222), which is safe because
+   before the command ran gets one retry (c007007), which is safe because
    nothing streamed.
 6. The result is `CommandResult(output=job.output.final_text(render=False),
    retcode=...)`, the same text as without a job. The output decodes with the

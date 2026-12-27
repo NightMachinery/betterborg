@@ -296,6 +296,8 @@ a fresh server needs no manual steps. See [[file:docs/redis.md][docs/redis.md]].
 bot with only the environment variables it needs and its own folder for the
 session and downloads. Which folders each bot writes, for a host that runs them
 as separate users, is in [[file:docs/bot_isolation.md][docs/bot_isolation.md]].
+What one request may cost a bot, and what the bots keep, is in
+[[file:docs/request_limits.md][docs/request_limits.md]].
 
 ** who is an admin
 Commands count only from the admins' accounts, known by their user ids: the list

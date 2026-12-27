@@ -1,0 +1,51 @@
+# Limits and privacy of the bots
+
+What one request, or one user, may cost a bot. The numbers are constants in the code.
+
+## Files
+
+- **Transcribe**: 500 MB per request, counting the message, its album and the message
+  it answers. Nothing is downloaded before the user's key is found. Two files are
+  downloaded at a time per user.
+- **Chat**: 100 MB per request. A file above the limit is left out, and the bot says
+  so. Files above 20 MB are not kept in Redis; they are downloaded again when needed.
+- **Speech**: 2 MB of text files per request, and at most 100,000 characters.
+- **Shell bot, books**: 300 MB per message and ten minutes for the conversion. Only
+  posts of the configured channel, and messages of admins, are converted.
+
+The limits of Transcribe and Chat do not apply to the bot's admins.
+
+## Work at a time
+
+- **Chat** answers four requests of a user at a time. `/stop` frees them.
+- **Papers** looks up 20 lines per message, one message of a user after the other, and
+  waits a minute for each line.
+- **ffmpeg** (`uniborg/ffmpeg.py`) runs twice at a time per bot, for five minutes at
+  most. Sound is cut after ten hours. It opens local files only.
+
+## Addresses that users send
+
+An audio URL is opened through `uniborg/public_http.py`: every host, also after a
+redirect, must have public addresses only. The answer must be audio, of 500 MB at most.
+
+## Errors
+
+An unexpected error shows an id. The text goes to the log, and to an admin who asks in
+private. A quota error gets a fixed sentence. Keys are removed from every such text.
+
+## What is kept
+
+- The logs of a conversation name its files and do not contain them.
+- Deleted media and keys are overwritten in the SQLite files (`secure_delete`).
+- The bots create files that only their own user can read. Commands of the shell bot
+  keep the umask the bot was started with.
+
+## Known and intended
+
+- **Group history.** The bot remembers the messages it sees in a group. The context
+  modes "last N" and "until separator" use them for whoever asks, also messages from
+  before that person joined. In a group where that matters, do not let the bot read all
+  messages.
+- **Web access.** Search and opening pages are on by default for Gemini models. A model
+  that reads a file or page can thus be led to open an address that the text names,
+  with parts of the conversation in it. `/tools` turns this off.
