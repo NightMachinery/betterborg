@@ -1706,14 +1706,14 @@ async def _set_key_command(event, provider: str) -> None:
     await _submit_provider_key(event, provider, key.strip())
 
 
-@borg.on(events.NewMessage(pattern=r"(?i)^/provider(?:@\w+)?\s*$"))
+@borg.on(bot_util.UserMessage(pattern=r"(?i)^/provider(?:@\w+)?\s*$"))
 async def provider_handler(event):
     if await _require_private_setup(event):
         _cancel_key_setup(event.sender_id)
         await _show_provider_panel(event)
 
 
-@borg.on(events.NewMessage(pattern=r"(?i)^/antigravity(?:@\w+)?\s*$"))
+@borg.on(bot_util.UserMessage(pattern=r"(?i)^/antigravity(?:@\w+)?\s*$"))
 async def antigravity_provider_handler(event):
     if not await _require_private_setup(event):
         return
@@ -1779,7 +1779,7 @@ async def _show_settings_panel(event, *, edit=False):
         )
 
 
-@borg.on(events.NewMessage(pattern=r"(?i)^/settings(?:@\w+)?\s*$"))
+@borg.on(bot_util.UserMessage(pattern=r"(?i)^/settings(?:@\w+)?\s*$"))
 async def settings_handler(event):
     if await _require_private_setup(event):
         _cancel_key_setup(event.sender_id)
@@ -1863,7 +1863,7 @@ async def provider_callback_handler(event):
     await _show_provider_panel(event, edit=True)
 
 
-@borg.on(events.NewMessage(pattern="/start", func=lambda e: e.is_private))
+@borg.on(bot_util.UserMessage(pattern="/start", func=lambda e: e.is_private))
 async def start_handler(event):
     """Handles the /start command to onboard new users."""
     user_id = event.sender_id
@@ -1875,7 +1875,7 @@ async def start_handler(event):
         await _start_key_setup(event, get_provider_choice(user_id), switch=True)
 
 
-@borg.on(events.NewMessage(pattern="/help"))
+@borg.on(bot_util.UserMessage(pattern="/help"))
 async def help_handler(event):
     """Provides help information."""
     if llm_db.is_awaiting_key(event.sender_id):
@@ -1921,7 +1921,7 @@ Here's how to use me:
 
 
 @borg.on(
-    events.NewMessage(
+    bot_util.UserMessage(
         func=lambda e: e.text and e.text.strip().lower() in KNOWN_STRICT_COMMANDS
     )
 )
@@ -1942,17 +1942,17 @@ async def rotate_keys_handler(event):
     await event.reply(f"Gemini key rotation {state}.")
 
 
-@borg.on(events.NewMessage(pattern=llm_db.gemini_api_key_command_pattern()))
+@borg.on(bot_util.UserMessage(pattern=llm_db.gemini_api_key_command_pattern()))
 async def set_key_handler(event):
     await _set_key_command(event, stt_providers.GEMINI)
 
 
-@borg.on(events.NewMessage(pattern=llm_db.api_key_command_pattern("vertex")))
+@borg.on(bot_util.UserMessage(pattern=llm_db.api_key_command_pattern("vertex")))
 async def set_vertex_key_handler(event):
     await _set_key_command(event, stt_providers.VERTEX)
 
 
-@borg.on(events.NewMessage(pattern=llm_db.api_key_command_pattern("openai")))
+@borg.on(bot_util.UserMessage(pattern=llm_db.api_key_command_pattern("openai")))
 async def set_openai_key_handler(event):
     await _set_key_command(event, stt_providers.OPENAI)
 
@@ -2005,7 +2005,7 @@ async def _choose_openai_backend(event, backend: str) -> None:
         pass
 
 
-@borg.on(events.NewMessage(pattern=r"(?i)^/openaiProvider(?:@\w+)?\s*$"))
+@borg.on(bot_util.UserMessage(pattern=r"(?i)^/openaiProvider(?:@\w+)?\s*$"))
 async def openai_backend_handler(event):
     if not await _require_private_setup(event):
         return
@@ -2053,7 +2053,7 @@ def _model_menu_title(provider: str = "gemini") -> str:
     )
 
 
-@borg.on(events.NewMessage(pattern=r"(?i)^/model(?:@\w+)?\s*$"))
+@borg.on(bot_util.UserMessage(pattern=r"(?i)^/model(?:@\w+)?\s*$"))
 async def model_handler(event):
     """Presents the transcription model menu."""
     choice = get_model_choice(event.sender_id)
@@ -2128,7 +2128,7 @@ async def model_callback_handler(event):
         pass  # The menu is unchanged, or too old to edit.
 
 
-@borg.on(events.NewMessage(func=lambda e: _is_stt_stop_text(e.raw_text)))
+@borg.on(bot_util.UserMessage(func=lambda e: _is_stt_stop_text(e.raw_text)))
 async def stop_stt_handler(event):
     if (
         event.sender_id is None
@@ -2158,7 +2158,7 @@ async def stop_stt_handler(event):
 
 
 @borg.on(
-    events.NewMessage(
+    bot_util.UserMessage(
         func=lambda e: e.is_private
         and llm_db.is_awaiting_key(e.sender_id)
         and not e.text.startswith("/")
@@ -2194,7 +2194,7 @@ def is_transcribable_media_event(event) -> bool:
     )
 
 
-@borg.on(events.NewMessage(func=is_transcribable_media_event))
+@borg.on(bot_util.UserMessage(func=is_transcribable_media_event))
 async def media_handler(event):
     """
     Handles incoming messages with media. If the user is being prompted for an

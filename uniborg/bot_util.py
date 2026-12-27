@@ -23,6 +23,24 @@ from uniborg.constants import BOT_META_INFO_PREFIX
 PROCESSED_GROUP_IDS = set()
 
 
+# --- Messages ---
+
+
+class UserMessage(events.NewMessage):
+    """`events.NewMessage`, without the messages that this bot itself sent.
+
+    Telegram may hand a bot its own messages after a gap in the updates. They
+    can hold any text that a user made the bot say, so they are no commands and
+    no questions. A user account that runs a plugin does see its own.
+    """
+
+    def filter(self, event):
+        me = getattr(event.client, "me", None)
+        if getattr(me, "bot", False) and event.message.out:
+            return None
+        return super().filter(event)
+
+
 # --- Bot Initialization ---
 
 

@@ -37,7 +37,7 @@ def _patterns(source):
     for node in ast.walk(ast.parse((ROOT / source).read_text())):
         if (
             isinstance(node, ast.Call)
-            and getattr(node.func, "attr", "") == "NewMessage"
+            and getattr(node.func, "attr", "") in ("NewMessage", "UserMessage")
         ):
             for keyword in node.keywords:
                 if keyword.arg == "pattern":

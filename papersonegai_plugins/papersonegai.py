@@ -9,6 +9,7 @@ from telethon import (
     events,
     Button,
 )
+from uniborg import bot_util
 from uniborg.request_limits import UserSlots
 from sqlalchemy import create_engine, Column, Integer, String, and_
 from sqlalchemy.ext.declarative import declarative_base
@@ -59,7 +60,7 @@ def close_session():
 atexit.register(close_session)
 
 
-@borg.on(events.NewMessage(pattern=r"/format"))
+@borg.on(bot_util.UserMessage(pattern=r"/format"))
 async def format_command_handler(event):
     keyboard = [
         [Button.inline("JSON", "json_format"), Button.inline("CSV", "csv_format")],
@@ -94,7 +95,7 @@ async def _look_up(request, **options):
     )
 
 
-@borg.on(events.NewMessage(pattern=r"(?im)^(?!/)((?:.|\n)+)$"))
+@borg.on(bot_util.UserMessage(pattern=r"(?im)^(?!/)((?:.|\n)+)$"))
 async def papers_handler(event):
     if (
         event.message.forward != None

@@ -12,6 +12,7 @@ from pathlib import Path
 from pydantic import BaseModel, Field
 from telethon import events
 
+from uniborg import bot_util
 from uniborg import (
     bot_util,
     callback_util,
@@ -436,35 +437,35 @@ def register_handlers():
     )
 
     # Register all handlers
-    borg.on(events.NewMessage(pattern=r"(?i)^/start\s*$", func=lambda e: e.is_private))(
+    borg.on(bot_util.UserMessage(pattern=r"(?i)^/start\s*$", func=lambda e: e.is_private))(
         start_handler
     )
-    borg.on(events.NewMessage(pattern=r"(?i)^/help\s*$", func=lambda e: e.is_private))(
+    borg.on(bot_util.UserMessage(pattern=r"(?i)^/help\s*$", func=lambda e: e.is_private))(
         help_handler
     )
     borg.on(
-        events.NewMessage(
+        bot_util.UserMessage(
             pattern=llm_db.gemini_api_key_command_pattern(),
             func=lambda e: e.is_private,
         )
     )(set_key_handler)
     borg.on(
-        events.NewMessage(
+        bot_util.UserMessage(
             func=lambda e: e.is_private
             and llm_db.is_awaiting_key(e.sender_id)
             and not e.text.startswith("/")
         )
     )(key_submission_handler)
     borg.on(
-        events.NewMessage(pattern=r"(?i)^/geminivoice\s*$", func=lambda e: e.is_private)
+        bot_util.UserMessage(pattern=r"(?i)^/geminivoice\s*$", func=lambda e: e.is_private)
     )(gemini_voice_handler)
-    borg.on(events.NewMessage(pattern=r"(?i)^/model\s*$", func=lambda e: e.is_private))(
+    borg.on(bot_util.UserMessage(pattern=r"(?i)^/model\s*$", func=lambda e: e.is_private))(
         gemini_model_handler
     )
     borg.on(events.CallbackQuery(pattern=b"voice_"))(voice_callback_handler)
     borg.on(events.CallbackQuery(pattern=b"model_"))(model_callback_handler)
     borg.on(
-        events.NewMessage(
+        bot_util.UserMessage(
             func=lambda e: e.is_private and (e.text or e.media) and not e.forward
         )
     )(message_handler)

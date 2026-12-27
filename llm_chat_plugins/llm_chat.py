@@ -7363,344 +7363,344 @@ def register_handlers():
 
     # Command Handlers
     borg.on(
-        events.NewMessage(
+        bot_util.UserMessage(
             #: A payload comes from deep links, such as the guest invite's.
             pattern=rf"(?i)^/start{bot_username_suffix_re}(?:\s+\S+)?\s*$",
             func=lambda e: e.is_private,
         )
     )(start_handler)
     borg.on(
-        events.NewMessage(
+        bot_util.UserMessage(
             pattern=rf"(?i)^/help{bot_username_suffix_re}\s*$",
             func=lambda e: e.is_private,
         )
     )(help_handler)
     borg.on(
-        events.NewMessage(
+        bot_util.UserMessage(
             pattern=rf"(?i)^/codexusers{bot_username_suffix_re}(?:\s+([\s\S]+))?\s*$"
         )
     )(codex_users_handler)
     borg.on(
-        events.NewMessage(
+        bot_util.UserMessage(
             pattern=rf"(?i)^/codexaccounts{bot_username_suffix_re}\s*$",
             func=lambda e: e.is_private and not e.out,
         )
     )(codex_accounts_handler)
     #: Not private-only: a stand-in armed in a group has to be cancellable there.
     borg.on(
-        events.NewMessage(
+        bot_util.UserMessage(
             pattern=rf"(?i)^/codexstatus{bot_username_suffix_re}\s*$"
         )
     )(codex_status_handler)
     borg.on(
-        events.NewMessage(
+        bot_util.UserMessage(
             pattern=rf"(?i)^/helpmagics{bot_username_suffix_re}\s*$",
             func=lambda e: e.is_private,
         )
     )(help_magics_handler)
-    borg.on(events.NewMessage(pattern=rf"(?i)^/rotatekeys{bot_username_suffix_re}\s*$"))(rotate_keys_handler)
+    borg.on(bot_util.UserMessage(pattern=rf"(?i)^/rotatekeys{bot_username_suffix_re}\s*$"))(rotate_keys_handler)
     borg.on(
-        events.NewMessage(
+        bot_util.UserMessage(
             pattern=rf"(?i)^/status{bot_username_suffix_re}\s*$",
             func=lambda e: e.is_private,
         )
     )(status_handler)
     borg.on(
-        events.NewMessage(
+        bot_util.UserMessage(
             pattern=rf"(?i)^/stop{bot_username_suffix_re}\s*$",
             func=lambda e: e.is_private,
         )
     )(stop_handler)
     borg.on(
-        events.NewMessage(
+        bot_util.UserMessage(
             pattern=rf"(?i)^/log{bot_username_suffix_re}(?:\s+(\d+))?\s*$",
             func=lambda e: e.is_private,
         )
     )(log_handler)
     borg.on(
-        events.NewMessage(
+        bot_util.UserMessage(
             pattern=llm_db.gemini_api_key_command_pattern(usernames),
             func=lambda e: e.is_private,
         )
     )(set_key_handler)
     borg.on(
-        events.NewMessage(
+        bot_util.UserMessage(
             pattern=rf"(?i)^/setopenrouterkey{bot_username_suffix_re}{LINE_ARGUMENT}\s*$",
             func=lambda e: e.is_private,
         )
     )(set_openrouter_key_handler)
     borg.on(
-        events.NewMessage(
+        bot_util.UserMessage(
             pattern=rf"(?i)^/setopenaikey{bot_username_suffix_re}{LINE_ARGUMENT}\s*$",
             func=lambda e: e.is_private,
         )
     )(set_openai_key_handler)
     borg.on(
-        events.NewMessage(
+        bot_util.UserMessage(
             pattern=rf"(?i)^/setdeepseekkey{bot_username_suffix_re}{LINE_ARGUMENT}\s*$",
             func=lambda e: e.is_private,
         )
     )(set_deepseek_key_handler)
     borg.on(
-        events.NewMessage(
+        bot_util.UserMessage(
             pattern=rf"(?i)^/setmistralkey{bot_username_suffix_re}{LINE_ARGUMENT}\s*$",
             func=lambda e: e.is_private,
         )
     )(set_mistral_key_handler)
     borg.on(
-        events.NewMessage(
+        bot_util.UserMessage(
             pattern=rf"(?i)^/setvertexkey{bot_username_suffix_re}{LINE_ARGUMENT}\s*$",
             func=lambda e: e.is_private,
         )
     )(set_vertex_key_handler)
     borg.on(
-        events.NewMessage(
+        bot_util.UserMessage(
             pattern=rf"(?i)^/geminiprovider{bot_username_suffix_re}(?:\s+(\S+))?\s*$",
             func=lambda e: e.is_private,
         )
     )(gemini_provider_handler)
     borg.on(
-        events.NewMessage(
+        bot_util.UserMessage(
             pattern=rf"(?i)^/antigravity_(usage|logout){bot_username_suffix_re}\s*$",
             func=lambda e: e.is_private and not e.out,
         )
     )(antigravity_account_handler)
     borg.on(
-        events.NewMessage(
+        bot_util.UserMessage(
             pattern=rf"(?i)^/openaiprovider{bot_username_suffix_re}(?:\s+(\S+))?\s*$",
             func=lambda e: e.is_private,
         )
     )(openai_provider_handler)
     borg.on(
-        events.NewMessage(
+        bot_util.UserMessage(
             pattern=rf"(?i)^/chatgpt_quickstart(_fa)?{bot_username_suffix_re}\s*$",
             func=lambda e: e.is_private,
         )
     )(chatgpt_quickstart_handler)
     borg.on(
-        events.NewMessage(
+        bot_util.UserMessage(
             pattern=rf"(?i)^/chatgpt_preview_login(_fa)?{bot_username_suffix_re}\s*$",
             func=lambda e: e.is_private and not e.out,
         )
     )(chatgpt_login_handler)
     borg.on(
-        events.NewMessage(
+        bot_util.UserMessage(
             pattern=rf"(?i)^/(?:chatgpt|codex)_login(_fa)?{bot_username_suffix_re}\s*$",
             func=lambda e: e.is_private and not e.out,
         )
     )(codex_device_login_handler)
     borg.on(
-        events.NewMessage(
+        bot_util.UserMessage(
             pattern=rf"(?i)^/chatgpt_logout{bot_username_suffix_re}\s*$",
             func=lambda e: e.is_private and not e.out,
         )
     )(chatgpt_logout_handler)
     borg.on(
-        events.NewMessage(
+        bot_util.UserMessage(
             pattern=rf"(?i)^/keys{bot_username_suffix_re}\s*$",
             func=lambda e: e.is_private,
         )
     )(keys_handler)
     borg.on(
-        events.NewMessage(
+        bot_util.UserMessage(
             pattern=rf"(?i)^/keys{bot_username_suffix_re}\s+(\d+)\s*$",
         )
     )(admin_keys_handler)
     borg.on(
-        events.NewMessage(
+        bot_util.UserMessage(
             pattern=rf"(?i)^/sharekey{bot_username_suffix_re}(?:\s+(\S+))?(?:\s+(\S+))?\s*$",
             func=lambda e: e.is_private,
         )
     )(share_key_handler)
     borg.on(
-        events.NewMessage(
+        bot_util.UserMessage(
             pattern=rf"(?i)^/setmodel{bot_username_suffix_re}{LINE_ARGUMENT}\s*$",
             func=lambda e: e.is_private,
         )
     )(set_model_handler)
     borg.on(
-        events.NewMessage(
+        bot_util.UserMessage(
             pattern=rf"(?i)^/settitlemodel{bot_username_suffix_re}{LINE_ARGUMENT}\s*$",
             func=lambda e: e.is_private,
         )
     )(set_title_model_handler)
     borg.on(
-        events.NewMessage(
+        bot_util.UserMessage(
             pattern=rf"(?i)^/setsystemprompt{bot_username_suffix_re}(?:\s+([\s\S]+))?\s*$",
             func=lambda e: e.is_private,
         )
     )(set_system_prompt_handler)
     borg.on(
-        events.NewMessage(
+        bot_util.UserMessage(
             pattern=rf"(?i)^/setsystemprompthere{bot_username_suffix_re}(?:\s+([\s\S]+))?\s*$"
         )
     )(set_system_prompt_here_handler)
     borg.on(
-        events.NewMessage(
+        bot_util.UserMessage(
             pattern=rf"(?i)^/resetsystemprompthere{bot_username_suffix_re}\s*$"
         )
     )(reset_system_prompt_here_handler)
     borg.on(
-        events.NewMessage(
+        bot_util.UserMessage(
             pattern=rf"(?i)^/getsystemprompthere{bot_username_suffix_re}\s*$"
         )
     )(get_system_prompt_here_handler)
     borg.on(
-        events.NewMessage(
+        bot_util.UserMessage(
             pattern=rf"(?i)^/setmodelhere{bot_username_suffix_re}{LINE_ARGUMENT}$"
         )
     )(set_model_here_handler)
     borg.on(
-        events.NewMessage(pattern=rf"(?i)^/getmodelhere{bot_username_suffix_re}\s*$")
+        bot_util.UserMessage(pattern=rf"(?i)^/getmodelhere{bot_username_suffix_re}\s*$")
     )(get_model_here_handler)
     borg.on(
-        events.NewMessage(pattern=rf"(?i)^/contextmodehere{bot_username_suffix_re}\s*$")
+        bot_util.UserMessage(pattern=rf"(?i)^/contextmodehere{bot_username_suffix_re}\s*$")
     )(context_mode_here_handler)
     borg.on(
-        events.NewMessage(
+        bot_util.UserMessage(
             pattern=rf"(?i)^/getcontextmodehere{bot_username_suffix_re}\s*$"
         )
     )(get_context_mode_here_handler)
     borg.on(
-        events.NewMessage(
+        bot_util.UserMessage(
             pattern=rf"(?i)^/setlastn{bot_username_suffix_re}{LINE_ARGUMENT}$",
             func=lambda e: e.is_private,
         )
     )(set_last_n_handler)
     borg.on(
-        events.NewMessage(
+        bot_util.UserMessage(
             pattern=rf"(?i)^/getlastn{bot_username_suffix_re}\s*$",
             func=lambda e: e.is_private,
         )
     )(get_last_n_handler)
     borg.on(
-        events.NewMessage(
+        bot_util.UserMessage(
             pattern=rf"(?i)^/setlastnhere{bot_username_suffix_re}{LINE_ARGUMENT}$"
         )
     )(set_last_n_here_handler)
     borg.on(
-        events.NewMessage(pattern=rf"(?i)^/getlastnhere{bot_username_suffix_re}\s*$")
+        bot_util.UserMessage(pattern=rf"(?i)^/getlastnhere{bot_username_suffix_re}\s*$")
     )(get_last_n_here_handler)
     borg.on(
-        events.NewMessage(
+        bot_util.UserMessage(
             pattern=rf"(?i)^/setthreadlastn{bot_username_suffix_re}{LINE_ARGUMENT}$",
             func=lambda e: e.is_private,
         )
     )(set_thread_last_n_handler)
     borg.on(
-        events.NewMessage(
+        bot_util.UserMessage(
             pattern=rf"(?i)^/getthreadlastn{bot_username_suffix_re}\s*$",
             func=lambda e: e.is_private,
         )
     )(get_thread_last_n_handler)
     borg.on(
-        events.NewMessage(
+        bot_util.UserMessage(
             pattern=rf"(?i)^/contextmode{bot_username_suffix_re}\s*$",
             func=lambda e: e.is_private,
         )
     )(context_mode_handler)
     borg.on(
-        events.NewMessage(
+        bot_util.UserMessage(
             pattern=rf"(?i)^/groupcontextmode{bot_username_suffix_re}\s*$",
             func=lambda e: e.is_private,
         )
     )(group_context_mode_handler)
     borg.on(
-        events.NewMessage(
+        bot_util.UserMessage(
             pattern=rf"(?i)^/metadatamode{bot_username_suffix_re}\s*$",
             func=lambda e: e.is_private,
         )
     )(metadata_mode_handler)
     borg.on(
-        events.NewMessage(
+        bot_util.UserMessage(
             pattern=rf"(?i)^/groupmetadatamode{bot_username_suffix_re}\s*$",
             func=lambda e: e.is_private,
         )
     )(group_metadata_mode_handler)
-    borg.on(events.NewMessage(pattern=rf"(?i)^/sep{bot_username_suffix_re}\s*$"))(
+    borg.on(bot_util.UserMessage(pattern=rf"(?i)^/sep{bot_username_suffix_re}\s*$"))(
         sep_handler
     )
     borg.on(
-        events.NewMessage(
+        bot_util.UserMessage(
             pattern=rf"(?i)^/groupactivationmode{bot_username_suffix_re}\s*$",
             func=lambda e: e.is_private,
         )
     )(group_activation_mode_handler)
     borg.on(
-        events.NewMessage(
+        bot_util.UserMessage(
             pattern=rf"(?i)^/setthink{bot_username_suffix_re}{LINE_ARGUMENT}$",
             func=lambda e: e.is_private,
         )
     )(set_think_handler)
     borg.on(
-        events.NewMessage(
+        bot_util.UserMessage(
             pattern=rf"(?i)^/setthinkhere{bot_username_suffix_re}{LINE_ARGUMENT}$"
         )
     )(set_think_here_handler)
     borg.on(
-        events.NewMessage(
+        bot_util.UserMessage(
             pattern=rf"(?i)^/tools{bot_username_suffix_re}\s*$",
             func=lambda e: e.is_private,
         )
     )(tools_handler)
     borg.on(
-        events.NewMessage(
+        bot_util.UserMessage(
             pattern=rf"(?i)^/(enable|disable)(?P<tool_name>\w+){bot_username_suffix_re}\s*$",
             func=lambda e: e.is_private,
         )
     )(toggle_tool_handler)
     borg.on(
-        events.NewMessage(
+        bot_util.UserMessage(
             pattern=rf"(?i)^/json{bot_username_suffix_re}\s*$",
             func=lambda e: e.is_private,
         )
     )(json_mode_handler)
     borg.on(
-        events.NewMessage(
+        bot_util.UserMessage(
             pattern=rf"(?i)^/stream{bot_username_suffix_re}{line_argument('args')}\s*$",
             func=lambda e: e.is_private,
         )
     )(stream_handler)
     if IS_BOT:
         stream_driver.register_draft_stop(borg, module=__name__)
-    borg.on(events.NewMessage(pattern=rf"(?i)^/tts{bot_username_suffix_re}\s*$"))(
+    borg.on(bot_util.UserMessage(pattern=rf"(?i)^/tts{bot_username_suffix_re}\s*$"))(
         tts_handler
     )
     borg.on(
-        events.NewMessage(
+        bot_util.UserMessage(
             pattern=rf"(?i)^/geminivoice{bot_username_suffix_re}\s*$",
             func=lambda e: e.is_private,
         )
     )(gemini_voice_handler)
     borg.on(
-        events.NewMessage(pattern=rf"(?i)^/geminivoicehere{bot_username_suffix_re}\s*$")
+        bot_util.UserMessage(pattern=rf"(?i)^/geminivoicehere{bot_username_suffix_re}\s*$")
     )(gemini_voice_here_handler)
     borg.on(
-        events.NewMessage(
+        bot_util.UserMessage(
             pattern=rf"(?i)^/live{bot_username_suffix_re}\s*$",
             func=lambda e: e.is_private,
         )
     )(live_handler)
     borg.on(
-        events.NewMessage(
+        bot_util.UserMessage(
             pattern=rf"(?i)^/livemodel{bot_username_suffix_re}\s*$",
             func=lambda e: e.is_private,
         )
     )(livemodel_handler)
     borg.on(
-        events.NewMessage(
+        bot_util.UserMessage(
             pattern=rf"(?i)^/testlive{bot_username_suffix_re}\s*$",
             func=lambda e: e.is_private,
         )
     )(testlive_handler)
     borg.on(
-        events.NewMessage(
+        bot_util.UserMessage(
             pattern=rf"(?i)^/asfile{bot_username_suffix_re}\s*$",
             func=lambda e: e.is_private,
         )
     )(as_file_handler)
     borg.on(
-        events.NewMessage(
+        bot_util.UserMessage(
             pattern=rf"(?i)^\.\.\s*$",
             func=lambda e: e.is_private,
         )
@@ -7714,27 +7714,27 @@ def register_handlers():
     #: topic to bind the flow to. A stray message such as "Hi" fails the
     #: service's key format, so it is refused, never stored as a key.
     borg.on(
-        events.NewMessage(
+        bot_util.UserMessage(
             func=lambda e: _is_pending_input_message(
                 e, awaiting=llm_db.is_awaiting_key(e.sender_id)
             )
         )
     )(key_submission_handler)
-    borg.on(events.NewMessage(func=_answers_pending_input_flow))(generic_input_handler)
-    borg.on(events.NewMessage(func=is_valid_chat_message))(chat_handler)
+    borg.on(bot_util.UserMessage(func=_answers_pending_input_flow))(generic_input_handler)
+    borg.on(bot_util.UserMessage(func=is_valid_chat_message))(chat_handler)
 
     # Other Event Handlers
     borg.on(events.CallbackQuery())(callback_handler)
 
-    borg.on(events.NewMessage(func=_is_chatgpt_login_callback))(chatgpt_login_callback_handler)
+    borg.on(bot_util.UserMessage(func=_is_chatgpt_login_callback))(chatgpt_login_callback_handler)
     antigravity_login.register(borg)
 
     # ReverseList dispatches the most recently registered handler first.  Keep
     # these last so contact observation runs first, then consumes only matching
     # add-user input before ordinary commands and pending-input handlers.
     borg.on(CodexUserRequestedPeer())(codex_user_requested_peer_handler)
-    borg.on(events.NewMessage())(codex_user_add_input_handler)
-    borg.on(events.NewMessage())(observe_incoming_user_profile)
+    borg.on(bot_util.UserMessage())(codex_user_add_input_handler)
+    borg.on(bot_util.UserMessage())(observe_incoming_user_profile)
 
     print("LLM_Chat: All event handlers registered.")
 
@@ -10099,7 +10099,7 @@ TELEGRAM_TEXT_UTF16_LIMIT = 4096
 CODEX_USERS_PAYLOAD_MARGIN = 32
 
 
-class CodexUserRequestedPeer(events.NewMessage):
+class CodexUserRequestedPeer(bot_util.UserMessage):
     """Deliver requested-user service messages through NewMessage.Event."""
 
     @classmethod
@@ -10330,14 +10330,7 @@ async def _backfill_codex_user_contacts(user_ids) -> dict[int, llm_db.UserProfil
 
 async def _codex_users_admin(event) -> bool:
     """Authorize from the callback/message sender, never from the chat."""
-    user_id = getattr(event, "sender_id", None)
-    if not isinstance(user_id, int) or user_id <= 0:
-        return False
-    try:
-        sender = await event.get_sender()
-    except Exception:
-        sender = None
-    return bool(getattr(sender, "is_self", False) or user_id in util.admins)
+    return await util.isAdmin(event)
 
 
 def _codex_user_name(user_id: int, entity) -> str:

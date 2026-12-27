@@ -1629,10 +1629,20 @@ class CodexUsersTests(unittest.TestCase):
         asyncio.run(scenario())
 
     def test_sender_only_admin_does_not_trust_chat_policy(self):
-        event = AddEvent(private=False)
-        with patch.object(llm_chat.util, "admins", [901]), patch.object(
-            llm_chat.util, "isAdmin", new=AsyncMock(return_value=True)
-        ):
+        admin = llm_chat.util.admins[0]
+        for sender_id, expected in ((900, False), (admin, True)):
+            event = AddEvent(private=False, sender_id=sender_id, chat_id=admin)
+            self.assertIs(asyncio.run(llm_chat._codex_users_admin(event)), expected)
+
+    def test_the_bots_own_message_is_no_admins(self):
+        event = AddEvent(sender_id=999)
+        event.message.out = True
+        event.message.sender_id = 999
+        event.get_sender.return_value = SimpleNamespace(
+            id=999, username="admin", is_self=True
+        )
+        me = SimpleNamespace(id=999, bot=True)
+        with patch.object(llm_chat.util, "borg", SimpleNamespace(me=me)):
             self.assertFalse(asyncio.run(llm_chat._codex_users_admin(event)))
 
     def test_add_input_group_requires_prompt_reply_and_ignores_commands(self):
@@ -1770,12 +1780,9 @@ class CodexUsersTests(unittest.TestCase):
                 add.assert_not_called()
 
     def test_add_callback_denies_nonadmin_even_when_chat_is_trusted(self):
-        event = AddEvent(private=False)
+        event = AddEvent(private=False, chat_id=llm_chat.util.admins[0])
         event.data = b"cu:add"
-        with patch.object(llm_chat.util, "admins", [901]), patch.object(
-            llm_chat.util, "isAdmin", new=AsyncMock(return_value=True)
-        ):
-            asyncio.run(llm_chat.callback_handler(event))
+        asyncio.run(llm_chat.callback_handler(event))
         event.answer.assert_awaited_with(
             llm_chat.ADMIN_ONLY_COMMAND_IGNORED, alert=True
         )
