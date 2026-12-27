@@ -166,17 +166,21 @@ engine = create_engine(
     f"sqlite:///{db_path}",
     echo=False,
     connect_args={"timeout": 15},
+    #: Database errors reach logs and chats, and the parameters hold the keys.
+    hide_parameters=True,
 )
 
 
 @event.listens_for(engine, "connect")
 def set_sqlite_pragma(dbapi_connection, connection_record):
     """
-    Enable WAL mode for multi-process concurrency.
+    Enable WAL mode for multi-process concurrency, and overwrite what is deleted,
+    so that no old key stays in the file.
     """
     cursor = dbapi_connection.cursor()
     try:
         cursor.execute("PRAGMA journal_mode=WAL")
+        cursor.execute("PRAGMA secure_delete=ON")
     finally:
         cursor.close()
 
@@ -405,17 +409,6 @@ def toggle_gemini_rotate_keys_enabled(*, user_id: int, scope: str = "chat") -> b
     return True
 
 
-def _truncate_key(
-    key: str,
-    *,
-    side_len=10,
-) -> str:
-    if len(key) <= 2 * side_len + 2:
-        return key
-
-    return f"{key[:side_len]}…{key[-side_len:]}"
-
-
 def _load_gemini_rotate_keys() -> list[tuple[str, int]]:
     path = os.path.expanduser(GEMINI_API_KEYS)
     try:
@@ -464,9 +457,7 @@ def get_gemini_api_key(
         rotated = _get_rotated_gemini_api_key()
         if rotated:
             key, line_no = rotated
-            print(
-                f"Rotated Gemini API key for user_id={user_id} line={line_no} key={_truncate_key(key)}"
-            )
+            print(f"Rotated Gemini API key for user_id={user_id} line={line_no}")
             return key
     return get_api_key(user_id=user_id, service=service)
 

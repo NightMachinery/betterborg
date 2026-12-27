@@ -1,6 +1,8 @@
 import re
 import unittest
 
+import pytest
+
 from uniborg import llm_db
 
 
@@ -105,6 +107,16 @@ class ApiKeyCommandPatternTests(unittest.TestCase):
         match = re.match(self.pattern, f"/setgeminikey {self.valid_key} extra prose")
         self.assertIsNotNone(match)
         self.assertFalse(llm_db.validate_api_key_format("gemini", match.group(1)))
+
+
+def test_old_keys_are_overwritten_and_errors_show_none():
+    from sqlalchemy import exc, text
+
+    with llm_db.engine.connect() as connection:
+        assert connection.exec_driver_sql("PRAGMA secure_delete").scalar() == 1
+        with pytest.raises(exc.DBAPIError) as error:
+            connection.execute(text("INSERT INTO nowhere VALUES (:key)"), {"key": "k1"})
+    assert "k1" not in str(error.value)
 
 
 if __name__ == "__main__":

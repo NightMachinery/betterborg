@@ -106,6 +106,8 @@ class MediaStore:
         #: Every time, so a file deleted under a running bot comes back.
         self.path.parent.mkdir(parents=True, exist_ok=True)
         connection = sqlite3.connect(self.path, timeout=30)
+        #: Deleted media is overwritten, not left in free pages.
+        connection.execute("PRAGMA secure_delete=ON")
         connection.executescript(_SCHEMA)
         return connection
 

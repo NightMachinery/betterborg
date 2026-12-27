@@ -48,6 +48,15 @@ class MediaStoreTests(unittest.TestCase):
 
         self.assertEqual(asyncio.run(self.store().get("p")), _photo(b"x"))
 
+    def test_a_deleted_file_leaves_no_trace(self):
+        marker = b"synthetic picture" * 1000
+        store = self.store(ttl_seconds=10)
+        asyncio.run(store.put("p", _photo(marker)))
+        self.assertIn(marker[:500], self.path.read_bytes())
+        self.now[0] += 20
+        asyncio.run(store.cleanup())
+        self.assertNotIn(b"synthetic picture", self.path.read_bytes())
+
     def test_a_file_expires_a_ttl_after_its_last_use(self):
         store = self.store(ttl_seconds=7 * DAY)
 

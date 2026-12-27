@@ -226,7 +226,7 @@ def create_genai_client(
         if proxy_url:
             client_args["proxy"] = proxy_url
             async_client_args["proxy"] = proxy_url
-            print(f"LLM_Util: Using proxy {proxy_url} for user {user_id}")
+            print(f"LLM_Util: Using proxy {redact_url_credentials(proxy_url)} for user {user_id}")
 
     if read_bufsize is not None:
         #: @G25 The buffer size is per concurrent request. Setting it to 100MB means that if you have, for example, 5 simultaneous live sessions running, you could see up to 500MB of memory being used just for these buffers during active data streaming. This is why it's a trade-off between preventing the "Chunk too big" error and managing server memory efficiently.
@@ -266,7 +266,7 @@ def create_litellm_proxy_client(user_id: int):
     # ``create_client`` has no proxy argument and uses a transport that ignores
     # HTTP_PROXY, so swap the internal httpx client for a proxied one.
     handler.client = httpx.AsyncClient(proxy=proxy_url, follow_redirects=True)
-    print(f"LLM_Util: Using litellm proxy {proxy_url} for user {user_id}")
+    print(f"LLM_Util: Using litellm proxy {redact_url_credentials(proxy_url)} for user {user_id}")
     return handler
 
 
