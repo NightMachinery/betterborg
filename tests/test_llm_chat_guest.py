@@ -1206,7 +1206,7 @@ class SharedHelperTests(unittest.TestCase):
 
         self.assertEqual(
             plugin._media_cache_key(query.trigger),
-            f"guest_{CALLER}_{OTHER}_20_5",
+            f"guest_{CALLER}_{OTHER}_file_5",
         )
 
     def test_admin_details_never_reach_a_guest_answer(self):

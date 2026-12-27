@@ -58,8 +58,8 @@ class MediaTests(unittest.TestCase):
         """The results for MESSAGES within one request; FIRST are its own."""
 
         async def main():
-            budget = plugin._new_media_budget(admin_p=admin_p)
-            plugin._MEDIA_BUDGET.set(budget)
+            plugin._set_request_limits(admin_p=admin_p)
+            budget = plugin._MEDIA_BUDGET.get()
             for message in first:
                 budget.take(message)
             return [
@@ -106,7 +106,260 @@ class MediaTests(unittest.TestCase):
             results = self.process([small, large])
         self.assertTrue(all(r.media_part for r in results))
         self.assertEqual(self.cache.await_count, 1)
-        self.assertIn("5_1_", self.cache.await_args.args[0])
+        self.assertEqual("5_file_1", self.cache.await_args.args[0])
+
+    def test_a_cached_file_counts_as_much_as_a_downloaded_one(self):
+        cached = {"data": "text", "data_storage_type": "text", "filename": "a.txt"}
+        with patch.object(
+            plugin.history_util, "get_cached_file", AsyncMock(return_value=cached)
+        ):
+            results = self.process([_Message(n, size=60 * MB) for n in (1, 2)])
+        self.assertEqual([bool(r.media_part) for r in results], [True, False])
+
+    def test_a_restored_file_counts_by_its_stored_size(self):
+        info = plugin.media_store.MediaInfo(
+            storage_type=plugin.media_store.STORAGE_BASE64,
+            data=base64.b64encode(b"x" * 600).decode(),
+            filename="a.png",
+            mime_type="image/png",
+        )
+
+        async def main():
+            plugin._set_request_limits(admin_p=False)
+            return [
+                await plugin._process_media(
+                    None,
+                    self.temp_dir,
+                    CAPABILITIES,
+                    set(),
+                    USER,
+                    "key",
+                    "openrouter/some/model",
+                    is_private=False,
+                    media_key=f"guest_{n}",
+                )
+                for n in (1, 2)
+            ]
+
+        with patch.object(plugin, "MEDIA_MAX_BYTES", 1000), patch.object(
+            plugin._guest_media, "get", AsyncMock(return_value=info)
+        ):
+            first, second = asyncio.run(main())
+        self.assertTrue(first.media_part)
+        self.assertIsNone(second.media_part)
+        self.assertTrue(second.warnings)
+
+    def test_the_same_file_in_a_chat_has_one_cache_entry(self):
+        def key(message_id, *, chat_id=5, media):
+            return plugin._media_cache_key(
+                SimpleNamespace(id=message_id, chat_id=chat_id, media=media)
+            )
+
+        file = SimpleNamespace(document=SimpleNamespace(id=70))
+        self.assertEqual(key(1, media=file), key(2, media=file))
+        self.assertNotEqual(key(1, media=file), key(1, chat_id=6, media=file))
+        #: Without an id, nothing says that two are the same.
+        self.assertNotEqual(
+            key(1, media=SimpleNamespace()), key(2, media=SimpleNamespace())
+        )
+
+
+class _Text(SimpleNamespace):
+    def __init__(self, message_id, text):
+        super().__init__(
+            id=message_id,
+            chat_id=5,
+            sender_id=USER,
+            grouped_id=None,
+            text=text,
+            raw_text=text,
+            media=None,
+            forward=None,
+        )
+
+
+class HistoryTextTests(unittest.TestCase):
+    def history(self, texts, *, mode="no_metadata", limit=None):
+        messages = [_Text(n, text) for n, text in enumerate(texts, start=1)]
+        event = SimpleNamespace(
+            id=len(texts), sender_id=USER, grouped_id=None, is_private=True
+        )
+        prefs = SimpleNamespace(metadata_mode=mode, group_metadata_mode=mode)
+
+        async def main():
+            plugin._set_request_limits(admin_p=limit is None)
+            plugin._TEXT_LIMIT.set(limit)
+            return await plugin._process_turns_to_history(
+                event,
+                messages,
+                Path("."),
+                {},
+                "key",
+                "model",
+                is_private=True,
+                include_system_prompt_p=False,
+            )
+
+        with patch.object(
+            plugin, "_get_message_role", AsyncMock(return_value="user")
+        ), patch.object(
+            plugin, "_history_message_text", AsyncMock(side_effect=lambda m: m.text)
+        ), patch.object(
+            plugin, "_build_reply_quote", AsyncMock(return_value="")
+        ), patch.object(
+            plugin, "_build_reactions_suffix", AsyncMock(return_value="")
+        ), patch.object(
+            plugin.user_manager, "get_prefs", return_value=prefs
+        ):
+            return asyncio.run(main())
+
+    def test_a_shortcut_is_expanded_once_per_message(self):
+        prompt = plugin.prompts.read("magic/summarize-audio")
+        (entry,), _ = self.history([".suma\n" * 600])
+        self.assertEqual(entry["content"].count(prompt.strip()), 1)
+        self.assertLess(len(entry["content"]), 5000 + len(prompt))
+
+    def test_the_oldest_messages_are_left_out_of_a_long_history(self):
+        texts = ["a" * 40, "b" * 40, "c" * 40]
+        for mode in ("no_metadata", "separate_turns"):
+            with self.subTest(mode):
+                entries, warnings = self.history(texts, mode=mode, limit=90)
+                text = "\n".join(entry["content"] for entry in entries)
+                self.assertEqual(text, "\n".join(texts[1:]))
+                self.assertEqual(warnings, [plugin.HISTORY_CUT_WARNING])
+
+                entries, warnings = self.history(texts, mode=mode)
+                text = "\n".join(entry["content"] for entry in entries)
+                self.assertEqual((text, warnings), ("\n".join(texts), []))
+
+    def test_the_newest_message_stays_whatever_its_length(self):
+        (entry,), _ = self.history(["a", "b" * 40], limit=10)
+        self.assertEqual(entry["content"], "b" * 40)
+
+    def test_restored_guest_turns_have_the_same_limit(self):
+        chain = [
+            {"turns": [{"role": "user", "content": letter * 40}], "answer": "ok"}
+            for letter in "abc"
+        ]
+        turns = asyncio.run(
+            plugin._restored_chain(chain, media_part=None, max_characters=85)
+        )
+        self.assertEqual(
+            [turn["content"] for turn in turns], ["b" * 40, "ok", "c" * 40, "ok"]
+        )
+        self.assertEqual(
+            len(asyncio.run(plugin._restored_chain(chain, media_part=None))), 6
+        )
+
+
+class LiveTests(unittest.TestCase):
+    """Sound for a Live session."""
+
+    def send(self, *, duration=5, admin=False):
+        async def download_media(*, file):
+            Path(file).write_bytes(b"ogg")
+            return file
+
+        event = SimpleNamespace(
+            chat_id=5,
+            sender_id=USER,
+            text="",
+            audio=None,
+            voice=object(),
+            file=SimpleNamespace(size=MB, duration=duration),
+            download_media=AsyncMock(side_effect=download_media),
+            reply=AsyncMock(),
+        )
+        session = SimpleNamespace(
+            is_expired=lambda: False, _session_context=object(), _live_connection="live"
+        )
+        manager = SimpleNamespace(
+            get_session=lambda chat_id: session,
+            update_session_activity=lambda chat_id: None,
+        )
+        live = plugin.gemini_live_util
+        convert = AsyncMock(return_value=b"pcm")
+        api = SimpleNamespace(send_audio_chunk=AsyncMock())
+        with patch.object(live, "live_session_manager", manager), patch.object(
+            live.AudioProcessor, "convert_ogg_to_pcm", convert
+        ), patch.object(live, "GeminiLiveAPI", lambda *a, **k: api), patch.object(
+            plugin, "get_effective_gemini_api_key", return_value="key"
+        ), patch.object(
+            plugin.util, "isAdmin", AsyncMock(return_value=admin)
+        ):
+            asyncio.run(plugin.handle_live_mode_message(event))
+        return event, convert, api
+
+    def test_the_decoded_length_is_limited(self):
+        _, convert, api = self.send()
+        self.assertEqual(convert.await_args.kwargs["max_seconds"], 600)
+        api.send_audio_chunk.assert_awaited_once_with("live", b"pcm")
+        self.assertFalse(Path(convert.await_args.args[0]).exists())
+
+    def test_long_sound_is_refused_before_its_download(self):
+        event, convert, _ = self.send(duration=601)
+        event.download_media.assert_not_awaited()
+        convert.assert_not_awaited()
+        self.assertIn("10 minutes", event.reply.await_args.args[0])
+        event, convert, _ = self.send(duration=601, admin=True)
+        convert.assert_awaited_once()
+
+    def test_a_live_message_holds_one_of_the_users_slots(self):
+        slots = plugin.request_limits.UserSlots(1)
+        running = []
+
+        async def handle(event):
+            running.append(slots.running(USER))
+
+        event = SimpleNamespace(
+            chat_id=5, sender_id=USER, message=SimpleNamespace(), text="hi"
+        )
+        manager = SimpleNamespace(is_live_mode_active=lambda chat_id: True)
+        info = AsyncMock()
+        with patch.object(plugin, "CHAT_SLOTS", slots), patch.object(
+            plugin.gemini_live_util, "live_session_manager", manager
+        ), patch.object(plugin, "handle_live_mode_message", handle), patch.object(
+            plugin, "send_info_message", info
+        ), patch.object(
+            plugin.util, "isAdmin", AsyncMock(return_value=False)
+        ), patch.object(
+            plugin.llm_db, "is_awaiting_key", return_value=False
+        ), patch.object(
+            plugin, "pending_input_flow", return_value=None
+        ), patch.object(
+            plugin, "_is_rich_without_plain_text", return_value=False
+        ):
+            asyncio.run(plugin.chat_handler(event))
+            self.assertEqual((running, slots.running(USER)), ([1], 0))
+            slots.enter(USER)
+            asyncio.run(plugin.chat_handler(event))
+        self.assertEqual(running, [1])
+        self.assertIs(info.await_args.args[1], plugin.CHAT_SLOTS_TAKEN)
+
+
+class ExportTests(unittest.TestCase):
+    def test_an_export_holds_a_slot_and_has_the_text_limit(self):
+        slots = plugin.request_limits.UserSlots(1)
+        seen = []
+
+        async def export(event):
+            seen.append((slots.running(USER), plugin._TEXT_LIMIT.get()))
+
+        event = SimpleNamespace(sender_id=USER)
+        info = AsyncMock()
+        with patch.object(plugin, "CHAT_SLOTS", slots), patch.object(
+            plugin, "_export_history", export
+        ), patch.object(plugin, "send_info_message", info):
+            for admin in (False, True):
+                with patch.object(
+                    plugin.util, "isAdmin", AsyncMock(return_value=admin)
+                ):
+                    asyncio.run(plugin.as_file_handler(event))
+            slots.enter(USER)
+            with patch.object(plugin.util, "isAdmin", AsyncMock(return_value=False)):
+                asyncio.run(plugin.as_file_handler(event))
+        self.assertEqual(seen, [(1, plugin.HISTORY_MAX_CHARACTERS), (0, None)])
+        info.assert_awaited_once()
 
 
 class LogTests(unittest.TestCase):

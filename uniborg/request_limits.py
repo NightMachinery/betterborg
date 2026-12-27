@@ -112,9 +112,12 @@ class MediaBudget:
     def take(self, message) -> bool:
         """Whether MESSAGE's file fits; it is then counted, once."""
         key = (getattr(message, "chat_id", None), message.id)
+        return self.take_size(media_size([message]), key=key)
+
+    def take_size(self, size: int, *, key) -> bool:
+        """Whether SIZE more bytes fit; they are then counted, once per KEY."""
         if key in self._taken:
             return True
-        size = media_size([message])
         if self.used + size > self.limit:
             return False
         self.used += size

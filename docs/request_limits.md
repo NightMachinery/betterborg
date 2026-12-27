@@ -7,17 +7,27 @@ What one request, or one user, may cost a bot. The numbers are constants in the 
 - **Transcribe**: 500 MB per request, counting the message, its album and the message
   it answers. Nothing is downloaded before the user's key is found. Two files are
   downloaded at a time per user.
-- **Chat**: 100 MB per request. A file above the limit is left out, and the bot says
-  so. Files above 20 MB are not kept in Redis; they are downloaded again when needed.
+- **Chat**: 100 MB per request, whether a file is downloaded, cached or restored. The
+  newest files come first; one that does not fit is left out, and the bot says so. Files
+  above 20 MB are not kept in Redis; they are downloaded again when needed. A file that
+  is sent again in the same chat is kept once.
+- **Chat, live mode**: ten minutes of sound per message, an hour for an admin.
 - **Speech**: 2 MB of text files per request, and at most 100,000 characters.
 - **Shell bot, books**: 300 MB per message and ten minutes for the conversion. Only
   posts of the configured channel, and messages of admins, are converted.
 
 The limits of Transcribe and Chat do not apply to the bot's admins.
 
+## Text
+
+- **Chat** reads at most 10 million characters of a conversation, text files included.
+  That is more than any model can take. The oldest messages are left out, and the bot
+  says so. A shortcut such as `.suma` is expanded once per message.
+
 ## Work at a time
 
-- **Chat** answers four requests of a user at a time. `/stop` frees them.
+- **Chat** answers four requests of a user at a time; an export (`/asFile`) and a live
+  message count as well. `/stop` frees them.
 - **Papers** looks up 20 lines per message, one message of a user after the other, and
   waits a minute for each line.
 - **ffmpeg** (`uniborg/ffmpeg.py`) runs twice at a time per bot, for five minutes at

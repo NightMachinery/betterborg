@@ -1277,6 +1277,11 @@ CHAT_SLOTS_TAKEN = (
 )
 #: The `MediaBudget` of the request being built; None is without a limit.
 _MEDIA_BUDGET = ContextVar("media_budget", default=None)
+#: The text of a history, its text files included: well above what the largest
+#: model reads (2 million tokens). The oldest messages are left out first.
+HISTORY_MAX_CHARACTERS = 10_000_000
+#: `HISTORY_MAX_CHARACTERS` for the request being built; None is without a limit.
+_TEXT_LIMIT = ContextVar("text_limit", default=None)
 #: Larger files are downloaded again when needed, not kept in Redis.
 MEDIA_CACHE_MAX_BYTES = 20 * request_limits.MB
 #: For the audio that an audio URL leads to, for everybody.
@@ -5371,8 +5376,37 @@ def _plan_capabilities(
     return capabilities
 
 
-def _new_media_budget(*, admin_p: bool) -> Optional[request_limits.MediaBudget]:
-    return None if admin_p else request_limits.MediaBudget(MEDIA_MAX_BYTES)
+def _set_request_limits(*, admin_p: bool) -> None:
+    """Starts the limits of a request whose history is built next, in this task."""
+    _MEDIA_BUDGET.set(
+        None if admin_p else request_limits.MediaBudget(MEDIA_MAX_BYTES)
+    )
+    _TEXT_LIMIT.set(None if admin_p else HISTORY_MAX_CHARACTERS)
+
+
+def _stored_file_size(data: str, *, storage_type: str) -> int:
+    """The bytes of a file whose DATA are kept as text or in Base64."""
+    if storage_type == media_store.STORAGE_BASE64:
+        return len(data) * 3 // 4
+    return len(data)
+
+
+def _take_from_budget(size: int, *, key) -> None:
+    """Counts SIZE bytes, once per KEY, or raises MediaTooLarge."""
+    budget = _MEDIA_BUDGET.get()
+    if budget is not None and not budget.take_size(size, key=key):
+        raise request_limits.MediaTooLarge(size=budget.used + size, limit=budget.limit)
+
+
+def _text_size(content) -> int:
+    """The characters of text in CONTENT, a history entry's or a list of parts."""
+    if isinstance(content, str):
+        return len(content)
+    return sum(
+        len(part) if isinstance(part, str) else len(part.get("text") or "")
+        for part in content
+        if isinstance(part, (str, dict))
+    )
 
 
 async def _get_and_cache_media_info(message, file_id, temp_dir):
@@ -5389,10 +5423,22 @@ async def _get_and_cache_media_info(message, file_id, temp_dir):
     - content: content (string for text, base64 string for base64)
     - filename: name of the file
     - mime_type: detected mime type
-    Returns (None, None, None, None) on failure.
+    Returns (None, None, None, None) on failure. Raises MediaTooLarge when the
+    file, cached or not, does not fit the request's `MediaBudget`: all files of a
+    request are in memory together.
     """
+    if message is not None:
+        _take_from_budget(
+            request_limits.media_size([message]), key=(message.chat_id, message.id)
+        )
     cached_file_info = await history_util.get_cached_file(file_id)
     if cached_file_info:
+        if message is None:
+            size = _stored_file_size(
+                cached_file_info["data"],
+                storage_type=cached_file_info["data_storage_type"],
+            )
+            _take_from_budget(size, key=file_id)
         return (
             cached_file_info["data_storage_type"],
             cached_file_info["data"],
@@ -5402,17 +5448,16 @@ async def _get_and_cache_media_info(message, file_id, temp_dir):
     if _is_guest_media_key(file_id):
         stored = await _guest_media.get(file_id)
         if stored is not None:
+            if message is None:
+                size = _stored_file_size(
+                    stored.data, storage_type=stored.storage_type
+                )
+                _take_from_budget(size, key=file_id)
             return stored.storage_type, stored.data, stored.filename, stored.mime_type
     if message is None:
         return None, None, None, None
 
     # File not cached, download and process
-    budget = _MEDIA_BUDGET.get()
-    if budget is not None and not budget.take(message):
-        raise request_limits.MediaTooLarge(
-            size=budget.used + request_limits.media_size([message]),
-            limit=budget.limit,
-        )
     file_path_str = await message.download_media(file=temp_dir)
     if not file_path_str:
         return None, None, None, None
@@ -5840,16 +5885,15 @@ def _is_guest_media_key(file_id: str) -> bool:
 def _media_cache_key(message: Message) -> str:
     media = message.media
     held = getattr(media, "photo", None) or getattr(media, "document", None) or media
-    media_id = getattr(held, "id", "unknown")
+    media_id = getattr(held, "id", None)
+    #: A file sent again in the same chat is kept once.
+    file_id = f"{message.id}_unknown" if media_id is None else f"file_{media_id}"
     if guest_util.is_guest_message(message):
         #: Its chat id and message id are the caller's view of the chat, and
         #: can equal those of a message in one of the bot's own chats.
         caller_id = guest_util.caller_id_of(message)
-        return (
-            f"{GUEST_MEDIA_KEY_PREFIX}{caller_id}_{message.chat_id}_{message.id}"
-            f"_{media_id}"
-        )
-    return f"{message.chat_id}_{message.id}_{media_id}"
+        return f"{GUEST_MEDIA_KEY_PREFIX}{caller_id}_{message.chat_id}_{file_id}"
+    return f"{message.chat_id}_{file_id}"
 
 
 async def _process_media(
@@ -6637,12 +6681,15 @@ async def _process_message_content(
         processed_text = MAGIC_PATTERN_AS_USER.sub("", processed_text).strip()
 
         # Apply prompt replacements with simple regex substitutions.
-        # Apply each pattern at most once per message.
+        #: A shortcut is expanded once per message: a message of nothing but
+        #: shortcuts would else become hundreds of times as long.
         for pattern, replacement in PROMPT_REPLACEMENTS.items():
             if callable(replacement):
                 if pattern.search(processed_text):
                     content = replacement()
-                    processed_text = pattern.sub(lambda _: content, processed_text)
+                    processed_text = pattern.sub(
+                        lambda _: content, processed_text, count=1
+                    )
             else:
                 processed_text = pattern.sub(replacement, processed_text)
 
@@ -6789,6 +6836,21 @@ async def _has_lesson(messages: List[Message]) -> bool:
     return False
 
 
+@dataclass(frozen=True)
+class HistoryTurn:
+    """A message of the context, and what of it goes into the history."""
+
+    role: str
+    message: Message
+    content: ProcessContentResult
+
+
+HISTORY_CUT_WARNING = (
+    "The conversation is longer than any model can read, so I left out its "
+    "oldest messages."
+)
+
+
 async def _process_turns_to_history(
     event,
     message_list: List[Message],
@@ -6851,112 +6913,85 @@ async def _process_turns_to_history(
     # Pre-calculate roles for all messages to use in grouping and processing.
     message_roles = [(await _get_message_role(m), m) for m in message_list]
 
+    async def metadata_prefix(message) -> str:
+        prefix_parts = []
+        if active_metadata_mode == "full_metadata":
+            prefix_parts.append(await _get_user_metadata_prefix(message))
+            if message.forward:
+                prefix_parts.append(await _get_forward_metadata_prefix(message))
+        elif active_metadata_mode == "only_forwarded" and message.forward:
+            prefix_parts.append(await _get_forward_metadata_prefix(message))
+        return " ".join(filter(None, prefix_parts))
+
+    #: From the newest message back, so the oldest are left out when the limit
+    #: on text or files is reached.
+    turns = []
+    text_limit = _TEXT_LIMIT.get()
+    characters = 0
+    for role, message in reversed(message_roles):
+        content = await _process_message_content(
+            message,
+            role,
+            temp_dir,
+            model_capabilities,
+            issued_warnings,
+            api_key,
+            model_in_use,
+            sender_id,
+            metadata_prefix=await metadata_prefix(message),
+            context_messages_by_id=context_messages_by_id,
+            check_gemini_cached_files_p=check_gemini_cached_files_p,
+            is_private=is_private,
+            export_mode=export_mode,
+            gemini_provider=gemini_provider,
+        )
+        characters += _text_size(content.text_parts) + _text_size(content.media_parts)
+        if text_limit is not None and characters > text_limit and turns:
+            all_warnings.append(HISTORY_CUT_WARNING)
+            break
+        turns.append(HistoryTurn(role=role, message=message, content=content))
+        #: Thousands of long messages would hold up everybody else's.
+        await asyncio.sleep(0)
+    turns.reverse()
+    for turn in turns:
+        all_warnings.extend(turn.content.warnings)
+
     # --- Mode 1: No Metadata (Merge consecutive messages by role) ---
     if active_metadata_mode == "no_metadata":
-        # Group by the pre-calculated role.
-        for role, turn_items_iter in groupby(message_roles, key=lambda item: item[0]):
-            turn_messages = [item[1] for item in turn_items_iter]  # Extract messages
-            if not turn_messages:
-                continue
-
-            text_buffer, media_parts = [], []
-            for turn_msg in turn_messages:
-                # Process content without any metadata prefix, passing the known role.
-                content_result = await _process_message_content(
-                    turn_msg,
-                    role,
-                    temp_dir,
-                    model_capabilities,
-                    issued_warnings,
-                    api_key,
-                    model_in_use,
-                    sender_id,
-                    metadata_prefix="",
-                    context_messages_by_id=context_messages_by_id,
-                    check_gemini_cached_files_p=check_gemini_cached_files_p,
-                    is_private=is_private,
-                    export_mode=export_mode,
-                    gemini_provider=gemini_provider,
-                )
-                text_buffer.extend(content_result.text_parts)
-                media_parts.extend(content_result.media_parts)
-                all_warnings.extend(content_result.warnings)
-
-            if not text_buffer and not media_parts:
-                continue
-
-            final_content_parts = await _finalize_content_parts(
-                text_buffer, media_parts
-            )
-            if not final_content_parts:
-                continue
-
-            final_content = (
-                final_content_parts[0]["text"]
-                if len(final_content_parts) == 1
-                and final_content_parts[0]["type"] == "text"
-                else final_content_parts
-            )
-            history.append({"role": role, "content": final_content})
+        groups = [list(group) for _, group in groupby(turns, key=lambda t: t.role)]
 
     # --- Modes 2, 3, 4: Separate Turns ---
     else:
-        for role, message in message_roles:
-            prefix_parts = []
-            if active_metadata_mode == "full_metadata":
-                prefix_parts.append(await _get_user_metadata_prefix(message))
-                if message.forward:
-                    prefix_parts.append(await _get_forward_metadata_prefix(message))
-            elif active_metadata_mode == "only_forwarded" and message.forward:
-                prefix_parts.append(await _get_forward_metadata_prefix(message))
+        # Skip messages that have no original text and no processable media.
+        #: Keep rich turns, including previews and unavailable-content markers.
+        groups = [
+            [turn]
+            for turn in turns
+            if turn.message.text
+            or turn.content.media_parts
+            or _is_rich_without_plain_text(turn.message)
+        ]
 
-            metadata_prefix = " ".join(filter(None, prefix_parts))
-            content_result = await _process_message_content(
-                message,
-                role,
-                temp_dir,
-                model_capabilities,
-                issued_warnings,
-                api_key,
-                model_in_use,
-                sender_id,
-                metadata_prefix=metadata_prefix,
-                context_messages_by_id=context_messages_by_id,
-                check_gemini_cached_files_p=check_gemini_cached_files_p,
-                is_private=is_private,
-                export_mode=export_mode,
-                gemini_provider=gemini_provider,
-            )
-            all_warnings.extend(content_result.warnings)
-
-            # Skip messages that have no original text and no processable media.
-            #: Keep rich turns, including previews and unavailable-content markers.
-            if (
-                not message.text
-                and not content_result.media_parts
-                and not _is_rich_without_plain_text(message)
-            ):
-                continue
-
-            if not content_result.text_parts and not content_result.media_parts:
-                continue
-
-            final_content_parts = await _finalize_content_parts(
-                content_result.text_parts, content_result.media_parts
-            )
-            if final_content_parts:
-                try:
-                    final_content = (
-                        final_content_parts[0]["text"]
-                        if len(final_content_parts) == 1
-                        and final_content_parts[0]["type"] == "text"
-                        else final_content_parts
-                    )
-                except:
-                    ic(final_content_parts[0])
-                    raise
-
-                history.append({"role": role, "content": final_content})
+    for group in groups:
+        final_content_parts = await _finalize_content_parts(
+            [text for turn in group for text in turn.content.text_parts],
+            [part for turn in group for part in turn.content.media_parts],
+        )
+        if not final_content_parts:
+            continue
+        only_text_p = (
+            len(final_content_parts) == 1 and final_content_parts[0]["type"] == "text"
+        )
+        history.append(
+            {
+                "role": group[0].role,
+                "content": (
+                    final_content_parts[0]["text"]
+                    if only_text_p
+                    else final_content_parts
+                ),
+            }
+        )
 
     return history, all_warnings
 
@@ -14316,7 +14351,17 @@ async def _determine_context_mode_and_handle_transitions(
 
 
 async def as_file_handler(event):
-    """Export conversation history as markdown file."""
+    """Export conversation history as markdown file, in one of the user's slots."""
+    limited = not await util.isAdmin(event)
+    with CHAT_SLOTS.held(event.sender_id, limited=limited) as free:
+        if not free:
+            await send_info_message(event, CHAT_SLOTS_TAKEN, parse_mode=None)
+            return
+        _set_request_limits(admin_p=not limited)
+        await _export_history(event)
+
+
+async def _export_history(event):
     user_id = event.sender_id
     chat_id = event.chat_id
 
@@ -16177,7 +16222,7 @@ async def _chat_handler(
             await asyncio.sleep(0.1)  # Allow album messages to arrive
 
         async def build_history(key):
-            _MEDIA_BUDGET.set(_new_media_budget(admin_p=user_is_admin))
+            _set_request_limits(admin_p=user_is_admin)
             return await build_conversation_history(
                 event,
                 context_mode_to_use,
@@ -16707,28 +16752,30 @@ async def _restored_content(content, *, media_part):
     return final
 
 
-async def _restored_chain(chain: list, *, media_part) -> list:
-    """The turns of CHAIN's records, oldest first, with their media rebuilt."""
+async def _restored_chain(
+    chain: list, *, media_part, max_characters: Optional[int] = None
+) -> list:
+    """The turns of CHAIN's records, oldest first, with their media rebuilt.
+
+    The oldest are left out when their text exceeds MAX_CHARACTERS (None: any).
+    """
+    stored = [
+        turn
+        for record in chain
+        for turn in [
+            *record["turns"],
+            {"role": "assistant", "content": record["answer"]},
+        ]
+    ]
     turns = []
-    for record in chain:
-        for turn in record["turns"]:
-            turns.append(
-                {
-                    "role": turn["role"],
-                    "content": await _restored_content(
-                        turn["content"], media_part=media_part
-                    ),
-                }
-            )
-        turns.append(
-            {
-                "role": "assistant",
-                "content": await _restored_content(
-                    record["answer"], media_part=media_part
-                ),
-            }
-        )
-    return turns
+    characters = 0
+    for turn in reversed(stored):
+        characters += _text_size(turn["content"])
+        if max_characters is not None and characters > max_characters:
+            break
+        content = await _restored_content(turn["content"], media_part=media_part)
+        turns.append({"role": turn["role"], "content": content})
+    return turns[::-1]
 
 
 async def _stored_answer(answer, text: str, *, record_id: str):
@@ -16816,7 +16863,7 @@ async def _run_guest_answer(
 
     async def build_history(api_key) -> _GuestHistory:
         """The history on API_KEY, which owns any media it uploads."""
-        _MEDIA_BUDGET.set(_new_media_budget(admin_p=await util.isAdmin(event)))
+        _set_request_limits(admin_p=await util.isAdmin(event))
         restore_warnings = []
 
         async def media_part(key):
@@ -16852,7 +16899,16 @@ async def _run_guest_answer(
             {"role": entry["role"], "content": _stored_content(entry["content"])}
             for entry in history[1:]
         ]
-        history[1:1] = await _restored_chain(chain, media_part=media_part)
+        text_limit = _TEXT_LIMIT.get()
+        history[1:1] = await _restored_chain(
+            chain,
+            media_part=media_part,
+            max_characters=(
+                None
+                if text_limit is None
+                else text_limit - sum(_text_size(e["content"]) for e in history)
+            ),
+        )
         append_runtime_context_to_latest_user_message(
             history, get_runtime_context_text()
         )
