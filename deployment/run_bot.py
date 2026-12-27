@@ -5,7 +5,8 @@
 
 The bot runs with this Python, in the repository. Secrets of the calling shell
 that the bot has no use for do not reach it. `--dry-run` prints the names of the
-variables that would be passed, without values, and starts nothing.
+variables that would be passed, without values, and starts nothing. `--check` tests
+whether the bot could run here as this user, without connecting to Telegram.
 
 It imports only the standard library.
 """
@@ -52,6 +53,25 @@ class Bot:
     passed: tuple = ()
     #: Defaults; `{run_dir}` is the bot's run folder.
     defaults: Mapping[str, str] = field(default_factory=dict)
+    #: Folders under `~/.borg` that it writes, besides its run folder.
+    writes: tuple = ()
+    #: What it only reads, apart from the code; it does without one that is missing.
+    reads: tuple = ()
+    #: Whether it runs ffmpeg.
+    media: bool = False
+    #: Whether it uses Redis and the Antigravity services.
+    redis: bool = False
+
+
+#: Model logins and caches, kept by the chat and transcription bots together.
+_LLM_STATE = (
+    "llm_api_keys",
+    "codex-pool",
+    "chatgpt-plan",
+    "antigravity",
+    "vertex_latest_models",
+)
+_LLM_READS = ("{HOME}/.gemini_api_keys", "{HOME}/.config/betterborg")
 
 
 BOTS = {
@@ -68,14 +88,41 @@ BOTS = {
             "NO_RESPONSE_RETRIES_MAX",
             "WARN_UNSUPPORTED_TO_USER_P",
         ),
+        writes=(
+            *_LLM_STATE,
+            "llm_chat_config",
+            "llm_chat_media",
+            "llm_chat",
+            "llm_chat_chats",
+            "llm_chat_topics",
+            "lesson-notes",
+        ),
+        reads=(*_LLM_READS, "{NIGHTDIR}/PE"),
+        media=True,
+        redis=True,
     ),
-    "stt": Bot("session_stt", "stt_plugins", passed=LLM_SETTINGS),
-    "tts": Bot("session_tts", "tts_plugins", passed=LLM_SETTINGS),
+    "stt": Bot(
+        "session_stt",
+        "stt_plugins",
+        passed=LLM_SETTINGS,
+        writes=(*_LLM_STATE, "stt", "stt_preferences"),
+        reads=(*_LLM_READS, "{HOME}/.borg/llm_chat_config"),
+        media=True,
+        redis=True,
+    ),
+    "tts": Bot(
+        "session_tts",
+        "tts_plugins",
+        passed=LLM_SETTINGS,
+        writes=("llm_api_keys", "tts_bot", "tts_bot_preferences"),
+        media=True,
+    ),
     "papersonegai": Bot(
         "session_papersonegai",
         "papersonegai_plugins",
         #: It uses no API keys, so it gets an empty database, not everybody's.
         defaults={"borg_llm_db_path": "{run_dir}/llm_api_keys.db"},
+        writes=("papersonegai",),
     ),
 }
 
@@ -104,13 +151,19 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("bot", choices=BOTS)
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--check", action="store_true")
     args = parser.parse_args(argv)
     env = bot_env(args.bot, os.environ)
     if args.dry_run:
         print("\n".join(sorted(env)))
         return
     os.chdir(REPOSITORY)
-    os.execve(sys.executable, [sys.executable, str(REPOSITORY / "stdborg.py")], env)
+    command = (
+        [str(REPOSITORY / "deployment/check_bot.py"), args.bot]
+        if args.check
+        else [str(REPOSITORY / "stdborg.py")]
+    )
+    os.execve(sys.executable, [sys.executable, *command], env)
 
 
 if __name__ == "__main__":
