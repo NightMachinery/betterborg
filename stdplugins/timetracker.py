@@ -370,6 +370,8 @@ subs = {
     "digitization": "chores_self_organizational_digital_digitization",
     "scan": "chores_self_organizational_digital_digitization",
     "tidy": "chores_self_organizational_tidying up",
+    "mail": "chores_self_organizational_mail",
+    "post": "chores_self_organizational_mail",
     "house": "chores_self_house",
     "hclean": "chores_self_house_cleaning",
     "vacuum": "chores_self_house_cleaning_vacuum",
