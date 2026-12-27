@@ -69,15 +69,7 @@ async def _(event):
         return
 
     input_chat = await event.get_input_chat()
-    if not (
-        await util.isAdmin(event)
-        or str(event.chat_id)
-        in [
-            #: The Order
-            "3901506504",
-            "-1003901506504",
-        ]
-    ):
+    if not await util.isAdmin(event):
         return
 
     if False:

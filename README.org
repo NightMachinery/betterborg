@@ -297,6 +297,18 @@ bot with only the environment variables it needs and its own folder for the
 session and downloads. Which folders each bot writes, for a host that runs them
 as separate users, is in [[file:docs/bot_isolation.md][docs/bot_isolation.md]].
 
+** who may command the shell bot
+Commands count only from the admins' accounts, known by their user ids: the list
+in =uniborg/util.py=, or the file that =borg_admins_file= names (one id per
+line). A channel post, a message by the bot itself or via a bot, and membership
+of a chat give no rights. =borg_admin_accounts_only=0= brings back trusted chats;
+=deployment/run_bot.py= sets it for the bots that run no commands.
+
+** formulas and file search
+=.tex FORMULA= (=stdplugins/tex2png.py=) answers with the formula as an image;
+LaTeX runs without shell escape. =..ptv WORDS= (=stdplugins/ptv.py=) searches the
+saved file lists with the zsh function =ptv=. Both are admin-only.
+
 ** all mentions
 =stdplugins/all.py= adds admin-only =.all=/=@all=, =.allf=/=@allf=, and
 =.allIDs=/=@allIDs= commands for mentioning or listing chat participants. These

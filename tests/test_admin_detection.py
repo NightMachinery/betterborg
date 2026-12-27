@@ -17,8 +17,15 @@ NOW = datetime.datetime(2026, 9, 30, 12, 0, tzinfo=datetime.timezone.utc)
 
 
 def _is_admin(event, *, msg=None):
+    """The mode that also trusts chats; test_admin_accounts.py has the default."""
     return asyncio.run(
-        util.isAdmin(event, admins=ADMINS, adminChats=ADMIN_CHATS, msg=msg)
+        util.isAdmin(
+            event,
+            admins=ADMINS,
+            adminChats=ADMIN_CHATS,
+            msg=msg,
+            accounts_only=False,
+        )
     )
 
 

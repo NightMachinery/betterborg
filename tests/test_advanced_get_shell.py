@@ -1225,7 +1225,14 @@ class OldPoolTests(_ShellTestCase):
                 )
                 self.assertIn(self.borg.me, builder.from_users)
                 self.assertFalse(builder.forwards)
-                self.assertIs(builder.func, util._is_not_guest_answer)
+                for sender_id, expected in (
+                    (ADMIN, True),
+                    (self.borg.me.id, False),
+                ):
+                    message = SimpleNamespace(sender_id=sender_id)
+                    with patch.object(util, "borg", self.borg):
+                        command_event = SimpleNamespace(message=message)
+                        self.assertIs(builder.func(command_event), expected)
 
     def restart(self, text, *, pools):
         """Runs TEXT's handler; `init_brishes` swaps in the next of POOLS."""

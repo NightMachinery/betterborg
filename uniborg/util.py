@@ -50,6 +50,7 @@ import shutil
 import signal
 import threading
 from uniborg import util
+from uniborg import env_switch
 from uniborg import guest_util
 from uniborg import shell_stream
 from uniborg import state_paths
@@ -189,6 +190,30 @@ admins = [
     # "Arstar",
     195391705,
 ]
+
+
+def admin_ids_from_file(path) -> list:
+    """The user ids in PATH, one per line; `#` starts a comment.
+
+    A file without an id, or with anything else in it, raises ValueError, so a
+    typo stops the bot rather than change who is an admin.
+    """
+    ids = []
+    for number, line in enumerate(Path(path).expanduser().open(), start=1):
+        entry = line.partition("#")[0].strip()
+        if not entry:
+            continue
+        if not re.fullmatch(r"[0-9]+", entry):
+            raise ValueError(f"{path}, line {number}: not a numeric user id")
+        ids.append(int(entry))
+    if not ids:
+        raise ValueError(f"{path} names no user id")
+    return ids
+
+
+#: `borg_admins_file` replaces the list above, which keeps ids out of this code.
+if os.environ.get("borg_admins_file"):
+    admins = admin_ids_from_file(os.environ["borg_admins_file"])
 admins_injected = os.environ.get("borg_admins", None)
 if admins_injected:
     admins_injected = admins_injected.split(",")
@@ -199,6 +224,11 @@ if admins_injected:
             pass
         print(f"Admin added: {admin}", file=sys.stderr)
         admins.append(admin)
+
+#: On (the default), only the accounts in `admins` are admins, and a user account
+#: running the bot itself. Off, so is everybody who posts in `adminChats`, and
+#: every message the bot itself sent.
+admin_accounts_only = env_switch.env_switch("borg_admin_accounts_only")
 
 # Use chatids instead. Might need to prepend -100.
 adminChats = [
@@ -313,19 +343,61 @@ def admin_cmd(pattern, outgoing="Ignored", additional_admins=[]):
     # chats doesn't work with this. (What if we prepend with -100?)
     # return events.NewMessage(chats=adminChats, from_users=admins, forwards=False, pattern=re.compile(pattern))
 
-    # IDs should be an integer (not a string) or Telegram will assume they are phone numbers
-    return events.NewMessage(
-        from_users=([borg.me] + admins + additional_admins),
-        forwards=False,
-        pattern=re.compile(pattern),
+    all_admins = admins + additional_admins
+
+    def is_command(event) -> bool:
+        message = getattr(event, "message", None)
         #: A bot's own guest answer comes back as an outgoing message from
         #: `borg.me`, with text the caller may have steered.
-        func=_is_not_guest_answer,
+        if guest_util.is_guest_answer(message):
+            return False
+        return not admin_accounts_only or _sent_by_admin(
+            event, msg=message, admins=all_admins
+        )
+
+    # IDs should be an integer (not a string) or Telegram will assume they are phone numbers
+    return events.NewMessage(
+        from_users=[borg.me] + all_admins,
+        forwards=False,
+        pattern=re.compile(pattern),
+        func=is_command,
     )
 
 
-def _is_not_guest_answer(event) -> bool:
-    return not guest_util.is_guest_answer(getattr(event, "message", None))
+def _sent_by_admin(event, *, msg, admins) -> bool:
+    """Whether an account in ADMINS sent MSG, or pressed the button of EVENT.
+
+    The account is known by the sender's id alone. A post in a channel counts
+    for nobody, even where Telegram shows who wrote it, and so does a message
+    sent as a channel or group. What a bot wrote is nobody's command: neither
+    this bot's own messages, nor one an admin sent through a bot (`via @bot`).
+    """
+    if guest_util.is_guest_answer(msg):
+        return False
+    if any(
+        getattr(msg, name, None)
+        for name in ("post", "via_bot_id", "via_business_bot_id")
+    ):
+        return False
+    guest = guest_util.is_guest_message(msg) or guest_util.is_guest_event(event)
+    if guest and msg is not None:
+        sender_id = guest_util.caller_id_of(msg)
+    else:
+        source = msg if hasattr(msg, "sender_id") else event
+        sender_id = getattr(source, "sender_id", None)
+    if not guest:
+        me = getattr(borg, "me", None)
+        mine = bool(getattr(msg, "out", False)) or (
+            me is not None and sender_id == me.id
+        )
+        if mine:
+            return me is not None and not me.bot
+    #: Telethon marks the ids of groups and channels with a minus sign.
+    if type(sender_id) is not int or sender_id <= 0:
+        return False
+    sender = getattr(msg, "sender", None) or getattr(event, "sender", None)
+    username = getattr(sender, "username", None)
+    return sender_id in admins or (username is not None and username in admins)
 
 
 def _chat_may_grant_admin(chat, *, sender_id) -> bool:
@@ -451,13 +523,26 @@ def embeda(locals_=None):
 
 
 async def isAdmin(
-    event, admins=admins, adminChats=adminChats, additional_admins=[], msg=None
+    event,
+    admins=admins,
+    adminChats=adminChats,
+    additional_admins=[],
+    msg=None,
+    *,
+    accounts_only: typing.Optional[bool] = None,
 ):
+    """Whether an admin sent EVENT's message (or MSG), or pressed its button.
+
+    ACCOUNTS_ONLY defaults to `admin_accounts_only`; see there.
+    """
     try:
         if additional_admins:
             admins = admins + additional_admins
 
         msg = msg or getattr(event, "message", None)
+        if admin_accounts_only if accounts_only is None else accounts_only:
+            return _sent_by_admin(event, msg=msg, admins=admins)
+
         if guest_util.is_guest_answer(msg):
             #: Our own guest answer, echoed back into a group: it is outgoing
             #: and sent by us, but its text may be the caller's doing.

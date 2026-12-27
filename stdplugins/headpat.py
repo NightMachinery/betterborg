@@ -3,6 +3,7 @@
 # file, You can obtain one at http://mozilla.org/MPL/2.0/.
 from telethon import events, utils
 from telethon.tl import types, functions
+from uniborg import util
 
 import re
 import traceback
@@ -27,7 +28,7 @@ async def on_pat(event):
 
     # user = borg.me.username
     m = re.match(rf"(?i)^\.headpat@?(.*)", event.raw_text)
-    if not m:
+    if not m or not await util.isAdmin(event):
         return
 
     global pats
