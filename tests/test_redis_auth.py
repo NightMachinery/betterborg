@@ -313,18 +313,38 @@ class ConnectTests(_Case):
         (client,) = server.clients
         self.assertTrue(client.closed)
 
-    def test_rejected_bot_user_falls_back_to_the_admin_secret(self):
+    def test_without_provisioning_the_admin_secret_is_never_used(self):
         server = FakeServer(admin_password=ADMIN_PASSWORD)
         self.write_bot_secret("f" * 64)
-        connection = self.connect(
-            server, admin_secret_env=ADMIN_PASSWORD, provision=False
-        )
-        self.assertEqual(connection.source, redis_auth.SOURCE_ADMIN_SECRET)
-        self.assertIn("rejected ACL user 'borg'", connection.warning)
+        with self.assertRaises(AuthenticationError):
+            self.connect(server, admin_secret_env=ADMIN_PASSWORD, provision=False)
         self.assertEqual(server.setuser_calls, [])
-        rejected, admin = server.clients
-        self.assertTrue(rejected.closed)
-        self.assertEqual(admin.password, ADMIN_PASSWORD)
+        self.assertNotIn(ADMIN_PASSWORD, [c.password for c in server.clients])
+
+    def test_a_user_provisioned_once_serves_bots_without_the_admin_secret(self):
+        server = FakeServer(admin_password=ADMIN_PASSWORD)
+        settings = self.settings(admin_secret_env=ADMIN_PASSWORD)
+        for changed in (True, False):
+            self.assertIs(
+                _run(redis_auth.provision_once(settings, from_url=server.from_url)),
+                changed,
+            )
+        connection = self.connect(server, provision=False)
+        self.assertEqual(connection.source, redis_auth.bot_user_source("borg"))
+
+    def test_provisioning_once_fails_loudly_and_leaks_no_secret(self):
+        server = FakeServer(admin_password=ADMIN_PASSWORD)
+        with self.assertRaisesRegex(redis_auth.RedisAuthError, "no admin secret"):
+            _run(redis_auth.provision_once(self.settings(), from_url=server.from_url))
+        server.setuser_error = lambda user, password: ResponseError(
+            f"simulated failure quoting {ADMIN_PASSWORD} and {password}"
+        )
+        settings = self.settings(admin_secret_env=ADMIN_PASSWORD)
+        with self.assertRaises(redis_auth.RedisAuthError) as raised:
+            _run(redis_auth.provision_once(settings, from_url=server.from_url))
+        self.assertIn("simulated failure", str(raised.exception))
+        self.assertNotIn(ADMIN_PASSWORD, str(raised.exception))
+        self.assertNotIn(self.bot_file.read_text().strip(), str(raised.exception))
 
     def test_failed_provisioning_falls_back_without_leaking_secrets(self):
         server = FakeServer(admin_password=ADMIN_PASSWORD)
@@ -358,7 +378,7 @@ class ConnectTests(_Case):
     def test_admin_secret_rejected_by_a_hardened_redis_raises(self):
         server = FakeServer(admin_password=ADMIN_PASSWORD)
         with self.assertRaisesRegex(AuthenticationError, "invalid username"):
-            self.connect(server, admin_secret_env="wrong", provision=False)
+            self.connect(server, admin_secret_env="wrong")
 
     def test_unreachable_redis_raises_and_closes_its_client(self):
         server = FakeServer()

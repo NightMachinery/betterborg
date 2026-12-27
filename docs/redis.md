@@ -41,13 +41,17 @@ it once it has answered PING. `connect` takes the first route that applies:
 3. **A bot secret exists.** Connect as the bot user. This is the normal case.
    If Redis rejects the bot user and there is no admin secret, the connection
    fails; with an admin secret, go on to the next route.
-4. **An admin secret exists.** Connect with it, and log a warning saying why
+4. **An admin secret exists** (and provisioning is not turned off). Connect with it, and log a warning saying why
    the bot user was not used. This keeps history working when provisioning
    fails.
 5. **Otherwise**, connect without a password. This is the unhardened Redis
    case, and it behaves as the bots always did. The same route is taken when
    Redis rejects the admin secret because it asks for no password at all (see
    "Half-hardened hosts" below).
+
+With `BORG_REDIS_PROVISION=0` the bot never reads or uses the admin secret, even
+when there is one: it is the bot user or nothing. See "Bots without the admin
+secret" below.
 
 Every warning has both secrets scrubbed out of it before it is logged.
 
@@ -93,8 +97,20 @@ the `borg:*` data and not the admin secret.
 They are **not a boundary against a compromised bot.** Code running inside a
 bot runs as the Unix user that owns `~/.redis-auth`, so it can read the admin
 secret and do anything. Real isolation needs the bots to run as a separate
-Unix user who cannot read that file, with the bot user provisioned by someone
-else and `BORG_REDIS_PROVISION=0` set for the bots.
+Unix user who cannot read that file; see the next section.
+
+## Bots without the admin secret
+
+Set `BORG_REDIS_PROVISION=0` for bots that should not hold the admin secret, and
+give them a bot secret to read (`BORG_REDIS_AUTH_FILE`). Somebody who does hold it
+creates the user, in one of two ways:
+
+- **In Redis's own configuration**, as a `user` line in `redis.conf` or in the
+  file that `aclfile` names. This survives a Redis restart.
+- **With `python uniborg/redis_auth.py`**, run by a user who has the admin
+  secret. It applies the rules above and exits, with an error if it could not.
+  Redis forgets the user when it restarts, so run it again then. Until that, the
+  bots keep their state in memory and try again every 30 seconds.
 
 Two further limits. SCAN, RANDOMKEY and DBSIZE name no key, so the key
 pattern does not filter them: the bot user can see the *names* and number of
@@ -180,7 +196,7 @@ later calls to trip on. Concurrent first calls share one attempt.
 - `BORG_REDIS_USER`: the bot user's name. Default `borg`.
 - `BORG_REDIS_AUTH_FILE`: the bot auth file. Default `~/.borg/redis-auth`.
 - `BORG_REDIS_PROVISION`: whether to provision the bot user when an admin
-  secret is available. One of `1/0`, `y/n`, `yes/no`, `true/false`,
+  secret is available; off, the admin secret is not used at all. One of `1/0`, `y/n`, `yes/no`, `true/false`,
   `on/off`, in any case; default on. Any other value is an error, reported
   as a failed connection.
 - `BORG_REDIS_RECONNECT_BACKOFF`: seconds to wait after a failed connection

@@ -13,7 +13,9 @@ Terms, as in docs/redis.md:
   ``borg:*`` keys and to the command categories in ``BOT_ACL_RULES``.
 - **Bot secret**: the bot user's password, kept in ``~/.borg/redis-auth``.
 - **Provisioning**: creating the bot user, or resetting it to
-  ``BOT_ACL_RULES``, through a client that holds the admin secret.
+  ``BOT_ACL_RULES``, through a client that holds the admin secret. A bot that
+  runs without it (``BORG_REDIS_PROVISION=0``) never uses the admin secret;
+  running this file provisions the user for such bots.
 
 Nothing here persists the bot user: no ``ACL SAVE`` and no ``CONFIG REWRITE``,
 since the latter would write ``requirepass`` in plaintext into the server's
@@ -250,6 +252,23 @@ def _warning(problems: list) -> Optional[str]:
     return "; ".join(problems) or None
 
 
+async def _provision(
+    settings: RedisAuthSettings,
+    *,
+    from_url: Callable[..., Any],
+    admin_password: str,
+    bot_password: str,
+) -> bool:
+    """`provision_bot_user` over a connection of its own, as the default user."""
+    admin = from_url(settings.base_url, decode_responses=True, password=admin_password)
+    try:
+        return await provision_bot_user(
+            admin, user=settings.bot_user, password=bot_password
+        )
+    finally:
+        await close_quietly(admin)
+
+
 async def connect(
     settings: RedisAuthSettings,
     *,
@@ -263,6 +282,7 @@ async def connect(
     1. ``explicit_url``, verbatim, with nothing provisioned.
     2. With the admin secret and ``provision`` on: ensure the bot secret file
        and provision the bot user. A failure here only adds to the warning.
+       With ``provision`` off, the admin secret is not even read, here or below.
     3. With a bot secret: connect as the bot user. If Redis rejects it, raise,
        unless there is an admin secret to fall back to.
     4. With the admin secret: connect with it, and warn.
@@ -277,23 +297,19 @@ async def connect(
         return RedisConnection(client=client, source=SOURCE_EXPLICIT_URL)
 
     user = settings.bot_user
-    admin_password = admin_secret(settings)
+    admin_password = admin_secret(settings) if settings.provision else None
     bot_password = None
     problems = []
 
-    if admin_password and settings.provision:
+    if admin_password:
         try:
             bot_password = bot_secret_ensure(settings.bot_auth_file)
-            admin = from_url(
-                settings.base_url, decode_responses=True, password=admin_password
-            )
-            try:
-                changed = await provision_bot_user(
-                    admin, user=user, password=bot_password
-                )
-            finally:
-                await close_quietly(admin)
-            if changed:
+            if await _provision(
+                settings,
+                from_url=from_url,
+                admin_password=admin_password,
+                bot_password=bot_password,
+            ):
                 log(f"RedisAuth: Provisioned Redis ACL user {user!r}")
         except Exception as e:
             problems.append(
@@ -353,4 +369,41 @@ async def connect(
         )
     return RedisConnection(
         client=client, source=SOURCE_NO_PASSWORD, warning=_warning(problems)
+    )
+
+
+async def provision_once(
+    settings: RedisAuthSettings, *, from_url: Callable[..., Any]
+) -> bool:
+    """Provision the bot user for bots that do not hold the admin secret.
+
+    Returns whether that changed the user; raises when it cannot be done.
+    """
+    admin_password = admin_secret(settings)
+    if not admin_password:
+        raise RedisAuthError("no admin secret in REDISCLI_AUTH or the admin auth file")
+    bot_password = bot_secret_ensure(settings.bot_auth_file)
+    try:
+        return await _provision(
+            settings,
+            from_url=from_url,
+            admin_password=admin_password,
+            bot_password=bot_password,
+        )
+    except Exception as e:
+        raise RedisAuthError(
+            _describe(e, hidden=(admin_password, bot_password))
+        ) from None
+
+
+if __name__ == "__main__":
+    import asyncio
+
+    import redis.asyncio
+
+    _settings = settings_from_env()
+    _changed = asyncio.run(provision_once(_settings, from_url=redis.asyncio.from_url))
+    print(
+        f"RedisAuth: ACL user {_settings.bot_user!r}"
+        f" {'provisioned' if _changed else 'was already up to date'}"
     )
