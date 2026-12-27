@@ -61,7 +61,8 @@ is a **pool**. The bot has two:
 - The **plugin pool**, `util.plugin_brish()`: `borg_plugin_brish_count`
   workers (4 by default), started on its first use. `brishz`,
   `brishz_capture` and `brishz_helper` default to it, so
-  `stdplugins/ebook_processor.py` runs here.
+  `stdplugins/ebook_processor.py` and `stdplugins/ptv.py` (through
+  `aget_brishz`) run here.
 
 Both pools boot with `util.BRISH_BOOT_CMD` (`JBRISH=y`).
 
