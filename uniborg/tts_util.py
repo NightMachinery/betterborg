@@ -314,6 +314,7 @@ async def handle_tts_error(
     exception,
     service: str = "gemini",
     error_id_p: bool = True,
+    secrets=(),
 ):
     """A generic error handler for TTS related operations."""
     await handle_error(
@@ -324,4 +325,5 @@ async def handle_tts_error(
         service=service,
         base_error_message=None,  # Use default TTS message
         error_id_p=error_id_p,
+        secrets=secrets,
     )

@@ -12,7 +12,15 @@ from pathlib import Path
 from pydantic import BaseModel, Field
 from telethon import events
 
-from uniborg import bot_util, callback_util, llm_db, llm_util, tts_util, util
+from uniborg import (
+    bot_util,
+    callback_util,
+    llm_db,
+    llm_util,
+    request_limits,
+    tts_util,
+    util,
+)
 from uniborg.storage import UserStorage
 
 # --- Bot Configuration ---
@@ -68,35 +76,49 @@ user_manager = UserManager()
 # --- Core Logic ---
 
 
+TEXT_EXTENSIONS = {".txt", ".md", ".py", ".json", ".xml", ".log", ".csv"}
+#: Per request. Speech reads at most `tts_util.TTS_MAX_LENGTH` characters.
+FILES_MAX_BYTES = 2 * request_limits.MB
+
+
 async def _get_text_from_files(
     all_messages: list, temp_dir: Path
 ) -> tuple[str, list[str]]:
     """
-    Downloads media from a list of messages, filters for text files, and extracts their content.
+    Downloads the text files of a list of messages, up to FILES_MAX_BYTES, and extracts their content.
     Returns the combined text and a list of warnings for ignored files.
     """
     text_content_parts = []
     warnings = []
-    text_extensions = {".txt", ".md", ".py", ".json", ".xml", ".log", ".csv"}
+    budget = request_limits.MediaBudget(FILES_MAX_BYTES)
 
     for message in all_messages:
-        if not message.media:
+        file = message.file
+        if not file:
+            continue
+        filename = request_limits.safe_file_name(
+            file.name or f"file{file.ext or ''}"
+        ).replace("`", "'")
+        if Path(filename).suffix.lower() not in TEXT_EXTENSIONS:
+            warnings.append(f"Ignored non-text file: `{filename}`")
+            continue
+        if not budget.take(message):
+            warnings.append(
+                f"Ignored `{filename}`: I read at most "
+                f"{FILES_MAX_BYTES // request_limits.MB} MB of files per request."
+            )
             continue
         try:
             file_path_str = await message.download_media(file=temp_dir)
             if not file_path_str:
                 continue
-            file_path = Path(file_path_str)
-            filename = file_path.name
-            if file_path.suffix.lower() in text_extensions:
-                file_text = file_path.read_text(encoding="utf-8")
-                text_content_parts.append(
-                    f"File: {filename}\n``````\n{file_text}\n``````"
-                )
-            else:
-                warnings.append(f"Ignored non-text file: `{filename}`")
-        except Exception as e:
-            warnings.append(f"Could not process a media file: {e}")
+            file_text = Path(file_path_str).read_text(
+                encoding="utf-8", errors="replace"
+            )
+            text_content_parts.append(f"File: {filename}\n``````\n{file_text}\n``````")
+        except Exception:
+            traceback.print_exc()
+            warnings.append(f"Could not read `{filename}`")
 
     return "\n\n".join(text_content_parts), warnings
 
@@ -174,14 +196,10 @@ async def message_handler(event, *, log_p=True):
         await asyncio.sleep(0.2)
 
     status_message = await event.reply("Processing...")
-    import tempfile
-
-    temp_dir = Path(tempfile.gettempdir()) / f"temp_tts_bot_{event.id}"
+    temp_dir = Path(tempfile.mkdtemp(prefix="tts_bot_"))
     ogg_file_path = None
 
     try:
-        temp_dir.mkdir(exist_ok=True)
-
         # Build the list of initial messages by walking up the entire reply chain
         initial_messages = [event.message]
         if event.is_reply:
@@ -230,6 +248,12 @@ async def message_handler(event, *, log_p=True):
                 )
             return
 
+        final_text, truncated = tts_util.truncate_text_for_tts(final_text)
+        if truncated:
+            warnings.append(
+                f"I read only the first {tts_util.TTS_MAX_LENGTH} characters."
+            )
+
         await status_message.edit("Generating audio...")
         user_prefs = user_manager.get_prefs(event.sender_id)
         ogg_file_path = await tts_util.generate_tts_audio(
@@ -255,7 +279,9 @@ async def message_handler(event, *, log_p=True):
 
     except Exception as e:
         await status_message.delete()
-        await tts_util.handle_tts_error(event=event, exception=e, service="gemini")
+        await tts_util.handle_tts_error(
+            event=event, exception=e, service="gemini", secrets=(api_key,)
+        )
         traceback.print_exc()
     finally:
         if group_id:

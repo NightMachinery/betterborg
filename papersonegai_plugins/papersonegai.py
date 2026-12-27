@@ -1,3 +1,5 @@
+import asyncio
+
 from pynight.common_ss import ss_get
 from pynight.common_files import mkdir
 import sqlite3
@@ -7,6 +9,7 @@ from telethon import (
     events,
     Button,
 )
+from uniborg.request_limits import UserSlots
 from sqlalchemy import create_engine, Column, Integer, String, and_
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import sessionmaker
@@ -78,8 +81,21 @@ async def csv_format_handler(event):
     await event.answer("You selected CSV format!")
 
 
+MAX_LINES = 20
+LOOKUP_TIMEOUT = 60  # seconds
+#: One message of a user after the other.
+SLOTS = UserSlots(1)
+
+
+async def _look_up(request, **options):
+    """The results of `ss_get`, which blocks, for one line of a message."""
+    return await asyncio.wait_for(
+        asyncio.to_thread(ss_get, urls=[request], **options), LOOKUP_TIMEOUT
+    )
+
+
 @borg.on(events.NewMessage(pattern=r"(?im)^(?!/)((?:.|\n)+)$"))
-async def _(event):
+async def papers_handler(event):
     if (
         event.message.forward != None
         or event.reply_to_msg_id != None
@@ -87,8 +103,18 @@ async def _(event):
     ):
         return
 
-    reqs = event.pattern_match.group(1)
-    for req in reqs.split("\n"):
+    lines = [line for line in event.pattern_match.group(1).split("\n") if line.strip()]
+    async with SLOTS.wait(event.sender_id):
+        await _answer_lines(event, lines[:MAX_LINES])
+        if len(lines) > MAX_LINES:
+            await event.reply(
+                f"I look up at most {MAX_LINES} lines per message. "
+                "Please send the other lines again."
+            )
+
+
+async def _answer_lines(event, lines):
+    for req in lines:
         first_name = event.sender.first_name
         sender_id = event.sender_id
         print(
@@ -102,15 +128,19 @@ async def _(event):
         parallel = True
         flat_p = mode != "all"
 
-        results = ss_get(
-            urls=[req],
-            adder=adder,
-            flat_p=flat_p,
-            mode=mode,
-            output_format=output_format,
-            json_indent=json_indent,
-            parallel=parallel,
-        )
+        try:
+            results = await _look_up(
+                req,
+                adder=adder,
+                flat_p=flat_p,
+                mode=mode,
+                output_format=output_format,
+                json_indent=json_indent,
+                parallel=parallel,
+            )
+        except asyncio.TimeoutError:
+            await event.reply("Semantic Scholar did not answer in time.")
+            continue
 
         for res in results:
             if res.success:
