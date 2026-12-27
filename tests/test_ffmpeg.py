@@ -95,10 +95,15 @@ def test_live_audio_goes_both_ways():
         source = Path(os.environ.get("TMPDIR", "/tmp")) / f"live_{os.getpid()}.ogg"
         source.write_bytes(ogg)
         try:
-            return ogg, await processor.convert_ogg_to_pcm(str(source))
+            return (
+                ogg,
+                await processor.convert_ogg_to_pcm(str(source)),
+                await processor.convert_ogg_to_pcm(str(source), max_seconds=0.5),
+            )
         finally:
             source.unlink()
 
-    ogg, pcm = asyncio.run(main())
+    ogg, pcm, cut = asyncio.run(main())
     assert ogg.startswith(b"OggS")
     assert abs(len(pcm) - 2 * 16000) < 4000
+    assert abs(len(cut) - 16000) < 2000

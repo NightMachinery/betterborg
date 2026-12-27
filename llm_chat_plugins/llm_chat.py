@@ -14734,26 +14734,32 @@ async def handle_live_mode_message(event):
 
         elif event.audio or event.voice:
             # Audio message
+            admin_p = await util.isAdmin(event)
             try:
                 request_limits.check_media_size(
-                    [event], None if await util.isAdmin(event) else MEDIA_MAX_BYTES
+                    [event], None if admin_p else MEDIA_MAX_BYTES
                 )
             except request_limits.MediaTooLarge as exc:
                 await event.reply(f"{BOT_META_INFO_PREFIX}{exc}")
                 return
-            media_info = await event.download_media(bytes)
-            if media_info:
-                # Save to temp file for processing
-                with tempfile.NamedTemporaryFile(
-                    suffix=".ogg", delete=False
-                ) as temp_file:
-                    temp_file.write(media_info)
-                    temp_path = temp_file.name
-
-                try:
+            max_seconds = (
+                gemini_live_util.ADMIN_MAX_AUDIO_SECONDS
+                if admin_p
+                else gemini_live_util.MAX_AUDIO_SECONDS
+            )
+            if (getattr(event.file, "duration", None) or 0) > max_seconds:
+                await event.reply(
+                    f"{BOT_META_INFO_PREFIX}❌ Live mode takes at most "
+                    f"{max_seconds // 60} minutes of audio per message."
+                )
+                return
+            #: On disk, as only the decoded sound has to be in memory.
+            with tempfile.TemporaryDirectory(prefix="live_message_") as folder:
+                temp_path = await event.download_media(file=f"{folder}/message.ogg")
+                if temp_path:
                     # Convert OGG to PCM for Gemini
                     pcm_data = await gemini_live_util.AudioProcessor.convert_ogg_to_pcm(
-                        temp_path
+                        temp_path, max_seconds=max_seconds
                     )
 
                     # Send audio with connection error handling
@@ -14780,10 +14786,6 @@ async def handle_live_mode_message(event):
                                 f"{BOT_META_INFO_PREFIX}❌ Error sending audio to live session: {str(send_error)}"
                             )
                             return
-
-                finally:
-                    # Clean up temp file
-                    Path(temp_path).unlink(missing_ok=True)
 
         elif event.video:
             # For now, handle video as audio extraction
@@ -15969,7 +15971,12 @@ async def _chat_handler(
 
     # Intercept for live mode if active
     if gemini_live_util.live_session_manager.is_live_mode_active(chat_id):
-        await handle_live_mode_message(event)
+        limited = not await util.isAdmin(event)
+        with CHAT_SLOTS.held(user_id, limited=limited) as free:
+            if free:
+                await handle_live_mode_message(event)
+            else:
+                await send_info_message(event, CHAT_SLOTS_TAKEN, parse_mode=None)
         return
 
     group_id = event.grouped_id

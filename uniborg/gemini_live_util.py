@@ -31,6 +31,9 @@ ADMIN_CONCURRENT_LIVE_LIMIT = 5
 # Audio format constants for Gemini Live API
 GEMINI_AUDIO_SAMPLE_RATE = 16000
 GEMINI_AUDIO_CHANNELS = 1
+#: The sound of one message: 19 MB as PCM, and 115 MB for an admin.
+MAX_AUDIO_SECONDS = 10 * 60
+ADMIN_MAX_AUDIO_SECONDS = 60 * 60
 
 
 @dataclass
@@ -272,8 +275,13 @@ def _raw_options(sample_rate: int, channels: int) -> tuple:
     return ("-f", "s16le", "-ar", str(sample_rate), "-ac", str(channels))
 
 
-async def _converted(source: str, suffix: str, **options) -> bytes:
-    """SOURCE converted by ffmpeg to a file that ends in SUFFIX."""
+async def _converted(
+    source: str, suffix: str, *, max_bytes: int = -1, **options
+) -> bytes:
+    """SOURCE converted by ffmpeg to a file that ends in SUFFIX.
+
+    Of the result, at most MAX_BYTES are read (-1: all).
+    """
     with tempfile.TemporaryDirectory(prefix="live_audio_") as folder:
         target = Path(folder) / f"target{suffix}"
         result = await ffmpeg.convert(source, target, **options)
@@ -282,17 +290,30 @@ async def _converted(source: str, suffix: str, **options) -> bytes:
             raise ValueError(
                 f"ffmpeg conversion failed with return code {result.returncode}"
             )
-        return target.read_bytes()
+        with target.open("rb") as file:
+            return file.read(max_bytes)
 
 
 class AudioProcessor:
     """Handles audio format conversion for Gemini Live API."""
 
     @staticmethod
-    async def convert_ogg_to_pcm(ogg_path: str) -> bytes:
-        """Convert Telegram OGG audio to PCM format required by Gemini."""
+    async def convert_ogg_to_pcm(
+        ogg_path: str, *, max_seconds: float = MAX_AUDIO_SECONDS
+    ) -> bytes:
+        """Convert Telegram OGG audio to PCM format required by Gemini.
+
+        What is after MAX_SECONDS is left out: a small file can hold hours.
+        """
         raw = _raw_options(GEMINI_AUDIO_SAMPLE_RATE, GEMINI_AUDIO_CHANNELS)
-        return await _converted(ogg_path, ".pcm", output_options=raw)
+        second = GEMINI_AUDIO_SAMPLE_RATE * GEMINI_AUDIO_CHANNELS * 2
+        return await _converted(
+            ogg_path,
+            ".pcm",
+            max_bytes=int(second * max_seconds),
+            max_seconds=max_seconds,
+            output_options=raw,
+        )
 
     @staticmethod
     async def convert_pcm_to_ogg(pcm_data: bytes, sample_rate: int = 24000) -> bytes:

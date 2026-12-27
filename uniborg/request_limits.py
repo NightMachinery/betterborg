@@ -77,6 +77,16 @@ class UserSlots:
         if self._running[user_id] <= 0:
             del self._running[user_id]
 
+    @contextlib.contextmanager
+    def held(self, user_id: int, *, limited: bool = True):
+        """Yields whether a slot is free, and holds it. Always so if not LIMITED."""
+        taken = limited and self.enter(user_id)
+        try:
+            yield taken or not limited
+        finally:
+            if taken:
+                self.leave(user_id)
+
     @contextlib.asynccontextmanager
     async def wait(self, user_id: int):
         """Holds a slot, after waiting for one in order."""
