@@ -25,6 +25,26 @@ tries the bot's folders, databases, Redis, `ffmpeg` and the Antigravity endpoint
 without connecting to Telegram, and exits with 1 if something fails. It also notes
 when this user could change the code or read well-known secrets.
 
+It also sets `borg_admin_accounts_only=0`, so these bots go on trusting the members
+of `adminChats`. The shell bot has the strict rule: only the listed accounts.
+
+## What a bot reads
+
+A sandbox can hide the rest of the checkout. Each bot needs, read-only: `stdborg.py`,
+`uniborg/`, `epub_sum_lib/`, `prompts/`, `deployment/`, its own plugin folder and the
+Python environment. A new top-level folder that a bot imports must be added to the
+sandbox as well.
+
+Under a service manager:
+
+- **Stop with SIGINT.** Python then disconnects from Telegram before it exits.
+- **Restart after every pull that changes shared code.** Plugins reload by themselves,
+  `uniborg/` does not. Where `stdborg.py` is mounted as a single file, a running bot
+  keeps the old one, since `git pull` puts a new file in its place.
+- **Stop the bots one after another.** Each takes about 3 seconds. Stopped all at
+  once, three of them once disconnected and then hung until they were killed; the
+  cause is not known.
+
 ## What a bot writes
 
 `BOTS` in `deployment/run_bot.py` lists the folders of each bot.
