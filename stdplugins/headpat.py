@@ -33,7 +33,7 @@ async def on_pat(event):
             pats = json.loads(
                 urllib.request.urlopen(
                     urllib.request.Request(
-                        "http://headp.at/js/pats.json",
+                        "https://headp.at/js/pats.json",
                         headers={
                             "User-Agent": "Mozilla/5.0 (X11; U; Linux i686) "
                             "Gecko/20071127 Firefox/2.0.0.11"
