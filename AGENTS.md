@@ -9,7 +9,9 @@ maintained remotes (`origin` and `gl`), and deploy it to the existing
 Betterborg server before reporting it done. This holds for every change,
 however small (a single alias or config entry included), not only for
 explicit implement or fix requests; a change that is not deployed is not
-finished. Routine deployments and the bot restarts they
+finished. The server pulls from `origin` (GitHub) over HTTPS without a login, so
+its clone is read-only; `gl` is only a mirror. Never commit or push on the
+server. Routine deployments and the bot restarts they
 require are pre-authorized. Do not ask for separate deployment or restart
 approval unless the user explicitly requests code-only work or an action
 falls outside the existing deployment procedure.
