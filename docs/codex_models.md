@@ -23,8 +23,8 @@ Astra themselves are open to everyone, on whichever provider each user picked.
 
 ## Access configuration
 
-On first use, Betterborg creates `~/.borg/llm_chat_config.json5` if it does not
-exist. Set `LLM_CHAT_CONFIG_PATH` to use another path. The default is:
+On first use, Betterborg creates `~/.borg/llm_chat_config/llm_chat_config.json5` if it
+does not exist (an older `~/.borg/llm_chat_config.json5` keeps working). Set `LLM_CHAT_CONFIG_PATH` to use another path. The default is:
 
 ```json5
 {

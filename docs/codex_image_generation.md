@@ -22,7 +22,7 @@ instead of silently changing providers. Merely mentioning `.i` later in natural
 language does not enable image generation.
 
 Image generation requires both effective Codex and image access from
-`~/.borg/llm_chat_config.json5`. Personal grants can come from the `codex_users`
+`~/.borg/llm_chat_config/llm_chat_config.json5`. Personal grants can come from the `codex_users`
 roster or legacy numeric policy entries; configured `MAGIC_ADMINS` grants also
 apply, including in trusted chats. Disabling a personal grant does not override
 those trusted-chat rules. See [access configuration](codex_models.md).

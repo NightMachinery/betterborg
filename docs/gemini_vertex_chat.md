@@ -87,8 +87,8 @@ and the STT bot.
   Vertex withdraws falls back to the newest one it still serves.
 - **Not followed:** ids outside the `gemini-X.Y-flash[-lite][-preview]`
   pattern, such as a dated `-preview-09-2025` release.
-- **Cache.** The answer is saved in `~/.borg/vertex_latest_models.json` for 24
-  hours. Each bot process sleeps until the cache expires, re-reads it (another
+- **Cache.** The answer is saved in
+  `~/.borg/vertex_latest_models/vertex_latest_models.json` for 24 hours. Each bot process sleeps until the cache expires, re-reads it (another
   process may have renewed it) and probes again if it is still stale.
 - **Key.** Probes use the first bot admin's saved Vertex key
   (`/setVertexKey`). Without one, or when any probe fails other than with a

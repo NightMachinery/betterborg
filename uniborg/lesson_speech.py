@@ -16,7 +16,7 @@ from pathlib import Path
 import re
 from typing import Iterable, Optional
 
-from uniborg import media_store, tts_util, util
+from uniborg import media_store, state_paths, tts_util, util
 
 #: Best first. Each has a daily limit of its own on a free key.
 MODELS = ("gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts")
@@ -108,7 +108,7 @@ def sentences(text: str) -> list:
 #: Kept long, since a free key allows only a few requests a day. 13 s of speech
 #: take about 50 KB.
 store = media_store.MediaStore(
-    Path.home() / ".borg" / "lesson_speech.sqlite3",
+    state_paths.state_file("llm_chat_media", "lesson_speech.sqlite3"),
     ttl_seconds=180 * media_store.DAY_SECONDS,
     max_total_bytes=200 * 2**20,
 )

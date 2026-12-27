@@ -370,7 +370,7 @@ own Gemini key. Media in the trigger itself counts too.
 ## The chat bot's guest policy
 
 The chat bot reads its guest policy from the optional `guest` section of
-`~/.borg/llm_chat_config.json5` (or `LLM_CHAT_CONFIG_PATH`), the file that
+`~/.borg/llm_chat_config/llm_chat_config.json5` (or `LLM_CHAT_CONFIG_PATH`), the file that
 holds Codex access ([codex_models.md](codex_models.md)). It is reloaded when
 the file changes.
 
@@ -412,8 +412,8 @@ forgets.
 
 ## What is kept on disk
 
-The media store, one SQLite file at `~/.borg/media_store.sqlite3` (or the
-path in `borg_media_store_path`), holds the files of guest messages the chat
+The media store, one SQLite file at `~/.borg/llm_chat_media/media_store.sqlite3`
+(or the path in `borg_media_store_path`), holds the files of guest messages the chat
 bot answered and the images its guest answers showed, keyed as the media cache
 keys them (`guest_…`; an answer's image is `guest_answer_<record id>`). Files
 are stored as bytes, not Base64.

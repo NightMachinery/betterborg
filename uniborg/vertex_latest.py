@@ -20,12 +20,14 @@ from typing import Awaitable, Callable, Optional
 
 import httpx
 
-from uniborg import gemini_providers, llm_db, llm_util, util
+from uniborg import gemini_providers, llm_db, llm_util, state_paths, util
 from uniborg.constants import GEMINI_FLASH_LATEST, GEMINI_FLASH_LITE_LATEST
 
 _log = logging.getLogger(__name__)
 
-CACHE_PATH = os.path.expanduser("~/.borg/vertex_latest_models.json")
+CACHE_PATH = str(
+    state_paths.state_file("vertex_latest_models", "vertex_latest_models.json")
+)
 CACHE_TTL = timedelta(hours=24)
 #: How soon a refresh that could not finish is tried again.
 RETRY_DELAY = timedelta(hours=1)

@@ -52,6 +52,7 @@ import threading
 from uniborg import util
 from uniborg import guest_util
 from uniborg import shell_stream
+from uniborg import state_paths
 import telethon
 from telethon import TelegramClient, events
 import telethon.utils
@@ -175,7 +176,7 @@ def _resize_photo_if_needed(
 
 telethon.client.uploads._resize_photo_if_needed = _resize_photo_if_needed
 ##
-dl_base = os.getcwd() + "/dls/"
+dl_base = f"{state_paths.run_dir() or os.getcwd()}/dls/"
 # pexpect_ai = aioify(obj=pexpect, name='pexpect_ai')
 pexpect_ai = aioify(pexpect)
 # os_aio = aioify(obj=os, name='os_aio')

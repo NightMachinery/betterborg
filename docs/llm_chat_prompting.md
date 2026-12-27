@@ -71,7 +71,7 @@ buttons also work after a restart.
 - **Limits:** when every key is used up, Gemini 3.8 Flash-Lite TTS speaks with the
   same voice name, and the caption says so. When that is used up too, the bot says it in
   one line.
-- **Kept sounds:** `~/.borg/lesson_speech.sqlite3` keeps each one for 180 days after
+- **Kept sounds:** `~/.borg/llm_chat_media/lesson_speech.sqlite3` keeps each one for 180 days after
   its last use, 200 MB at most.
 - **Style:** these models read their text word for word, instructions included. The
   pace therefore goes into `speech_metadata.style`, not into the text.
@@ -82,7 +82,7 @@ buttons also work after a restart.
 
 For one account, the bot notes the words the learner asked about and the mistakes
 the lesson corrected, so that a vocabulary game can bring them up again. It is off
-for everybody unless the server's `~/.borg/llm_chat_config.json5` names that account:
+for everybody unless the server's `~/.borg/llm_chat_config/llm_chat_config.json5` names that account:
 
 ```json5
 lesson_notes_user: 123456789,

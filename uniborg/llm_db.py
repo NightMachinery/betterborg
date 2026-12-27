@@ -20,6 +20,7 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.declarative import declarative_base
 from telethon import events
 
+from uniborg import state_paths
 from uniborg.constants import BOT_META_INFO_PREFIX, GEMINI_API_KEYS
 from uniborg.username_util import Usernames, username_pattern
 from uniborg.llm_util import (
@@ -155,7 +156,8 @@ class UserProfile:
 
 #: `borg_llm_db_path` moves the database, as the tests do.
 db_path = os.path.expanduser(
-    os.environ.get("borg_llm_db_path", "~/.borg/llm_api_keys.db")
+    os.environ.get("borg_llm_db_path")
+    or state_paths.state_file("llm_api_keys", "llm_api_keys.db")
 )
 if not os.path.exists(os.path.dirname(db_path)):
     os.makedirs(os.path.dirname(db_path), exist_ok=True)

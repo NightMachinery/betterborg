@@ -27,6 +27,7 @@ from uniborg import (
     #: not know. Imported here so such a value stops startup: the shell
     #: plugin's own import of it would only get that plugin skipped.
     shell_settings,
+    state_paths,
     telethon_compat,
     telethon_safety,
     topics,
@@ -92,14 +93,15 @@ class Uniborg(
             # The scheduler, rather than Telethon's private sleeping loop,
             # owns flood waits. Bounded draft/guest transports stay separate.
             kwargs["flood_sleep_threshold"] = 0
-        self = Uniborg(session, **kwargs)
+        self = Uniborg(state_paths.session_path(session), **kwargs)
         self.telegram_queue = telegram_queue.TelegramQueue() if chat_queue else None
         # TODO: handle non-string session
         #
         # storage should be a callable accepting plugin name -> Storage object.
         # This means that using the Storage type as a storage would work too.
         self._name = session
-        self.storage = storage or (lambda n: Storage(Path("data") / n))
+        data_dir = (state_paths.run_dir() or Path()) / "data"
+        self.storage = storage or (lambda n: Storage(data_dir / n))
         self._logger = logging.getLogger(session)
         self._plugins = {}
         self._plugin_path = plugin_path

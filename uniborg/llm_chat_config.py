@@ -16,6 +16,8 @@ from typing import Optional, Tuple, Union
 
 import json5
 
+from uniborg import state_paths
+
 logger = logging.getLogger(__name__)
 
 MAGIC_ADMINS = "MAGIC_ADMINS"
@@ -88,7 +90,7 @@ def config_path() -> Path:
     return (
         Path(override).expanduser()
         if override
-        else Path.home() / ".borg" / "llm_chat_config.json5"
+        else state_paths.state_file("llm_chat_config", "llm_chat_config.json5")
     )
 
 

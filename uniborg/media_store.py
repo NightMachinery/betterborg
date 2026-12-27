@@ -19,11 +19,13 @@ import sqlite3
 import time
 from typing import Callable, Optional
 
+from uniborg import state_paths
+
 _log = logging.getLogger(__name__)
 
 DEFAULT_PATH = Path(
     os.environ.get("borg_media_store_path")
-    or os.path.expanduser("~/.borg/media_store.sqlite3")
+    or state_paths.state_file("llm_chat_media", "media_store.sqlite3")
 )
 DAY_SECONDS = 24 * 60 * 60
 
