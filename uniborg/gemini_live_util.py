@@ -21,7 +21,7 @@ except ImportError:
     )
     raise
 
-from uniborg import util, llm_util
+from uniborg import ffmpeg, util, llm_util
 
 # Constants
 LIVE_TIMEOUT = 10 * 60  # 10 minutes in seconds
@@ -267,103 +267,45 @@ class GeminiLiveAPI:
             raise
 
 
+def _raw_options(sample_rate: int, channels: int) -> tuple:
+    """16-bit little-endian PCM without a header, for ffmpeg."""
+    return ("-f", "s16le", "-ar", str(sample_rate), "-ac", str(channels))
+
+
+async def _converted(source: str, suffix: str, **options) -> bytes:
+    """SOURCE converted by ffmpeg to a file that ends in SUFFIX."""
+    with tempfile.TemporaryDirectory(prefix="live_audio_") as folder:
+        target = Path(folder) / f"target{suffix}"
+        result = await ffmpeg.convert(source, target, **options)
+        if result.returncode != 0:
+            print(f"FFmpeg error: {result.stderr}")
+            raise ValueError(
+                f"ffmpeg conversion failed with return code {result.returncode}"
+            )
+        return target.read_bytes()
+
+
 class AudioProcessor:
     """Handles audio format conversion for Gemini Live API."""
 
     @staticmethod
     async def convert_ogg_to_pcm(ogg_path: str) -> bytes:
         """Convert Telegram OGG audio to PCM format required by Gemini."""
-        temp_pcm = tempfile.NamedTemporaryFile(delete=False, suffix=".pcm")
-        temp_pcm.close()
-
-        try:
-            # Convert OGG to 16-bit PCM, 16kHz, mono using ffmpeg
-            cmd = [
-                "ffmpeg",
-                "-i",
-                ogg_path,
-                "-ar",
-                str(GEMINI_AUDIO_SAMPLE_RATE),
-                "-ac",
-                str(GEMINI_AUDIO_CHANNELS),
-                "-f",
-                "s16le",  # 16-bit PCM little-endian
-                "-y",
-                temp_pcm.name,
-            ]
-
-            process = await asyncio.create_subprocess_exec(
-                *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
-            )
-
-            stdout, stderr = await process.communicate()
-
-            if process.returncode != 0:
-                print(f"FFmpeg error: {stderr.decode()}")
-                raise ValueError(
-                    f"ffmpeg conversion failed with return code {process.returncode}"
-                )
-
-            # Read the converted PCM data
-            with open(temp_pcm.name, "rb") as f:
-                pcm_data = f.read()
-
-            return pcm_data
-
-        finally:
-            # Clean up temporary file
-            Path(temp_pcm.name).unlink(missing_ok=True)
+        raw = _raw_options(GEMINI_AUDIO_SAMPLE_RATE, GEMINI_AUDIO_CHANNELS)
+        return await _converted(ogg_path, ".pcm", output_options=raw)
 
     @staticmethod
     async def convert_pcm_to_ogg(pcm_data: bytes, sample_rate: int = 24000) -> bytes:
         """Convert PCM audio from Gemini to OGG format for Telegram."""
-        temp_pcm = tempfile.NamedTemporaryFile(delete=False, suffix=".pcm")
-        temp_ogg = tempfile.NamedTemporaryFile(delete=False, suffix=".ogg")
-
-        try:
-            # Write PCM data to temporary file
-            with open(temp_pcm.name, "wb") as f:
-                f.write(pcm_data)
-
-            # Convert PCM to OGG using ffmpeg
-            cmd = [
-                "ffmpeg",
-                "-f",
-                "s16le",
-                "-ar",
-                str(sample_rate),
-                "-ac",
-                "1",  # mono
-                "-i",
-                temp_pcm.name,
-                "-c:a",
-                "libopus",  # Use Opus codec for OGG
-                "-y",
-                temp_ogg.name,
-            ]
-
-            process = await asyncio.create_subprocess_exec(
-                *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
+        with tempfile.NamedTemporaryFile(suffix=".pcm") as source:
+            source.write(pcm_data)
+            source.flush()
+            return await _converted(
+                source.name,
+                ".ogg",
+                input_options=_raw_options(sample_rate, 1),
+                output_options=("-c:a", "libopus"),
             )
-
-            stdout, stderr = await process.communicate()
-
-            if process.returncode != 0:
-                print(f"FFmpeg error: {stderr.decode()}")
-                raise ValueError(
-                    f"ffmpeg conversion failed with return code {process.returncode}"
-                )
-
-            # Read the converted OGG data
-            with open(temp_ogg.name, "rb") as f:
-                ogg_data = f.read()
-
-            return ogg_data
-
-        finally:
-            # Clean up temporary files
-            Path(temp_pcm.name).unlink(missing_ok=True)
-            Path(temp_ogg.name).unlink(missing_ok=True)
 
 
 # Global session manager instance

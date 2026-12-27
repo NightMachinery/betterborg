@@ -15,7 +15,6 @@ There are two kinds of model:
 
 import asyncio
 import base64
-import contextlib
 from dataclasses import dataclass, field
 from pathlib import Path
 import tempfile
@@ -24,6 +23,7 @@ from typing import Dict, List, Optional, Sequence
 import httpx
 import llm
 
+from uniborg import ffmpeg
 from uniborg.constants import (
     GPT_ASTRA,
     GEMINI_FLASH_2_5,
@@ -196,47 +196,22 @@ def has_sound(attachment) -> bool:
 
 async def _to_ogg_opus(source: Path, target: Path) -> bool:
     """Converts SOURCE's audio track to mono Ogg Opus; False when it has none."""
-    try:
-        process = await asyncio.create_subprocess_exec(
-            "ffmpeg",
-            "-nostdin",
-            "-loglevel",
-            "error",
-            "-y",
-            "-i",
-            str(source),
-            "-vn",
-            "-ac",
-            "1",
-            "-c:a",
-            "libopus",
-            "-b:a",
-            AUDIO_BITRATE,
-            str(target),
-            stdout=asyncio.subprocess.DEVNULL,
-            stderr=asyncio.subprocess.PIPE,
-        )
-    except FileNotFoundError:
-        raise RuntimeError("ffmpeg is not installed, so audio cannot be converted.")
-    try:
-        _, stderr = await process.communicate()
-    except asyncio.CancelledError:
-        if process.returncode is None:
-            with contextlib.suppress(ProcessLookupError):
-                process.terminate()
-            try:
-                await asyncio.wait_for(process.communicate(), 3)
-            except asyncio.TimeoutError:
-                with contextlib.suppress(ProcessLookupError):
-                    process.kill()
-                await process.communicate()
-        raise
-    if process.returncode == 0:
+    result = await ffmpeg.convert(
+        source,
+        target,
+        output_options=(
+            *("-vn", "-ac", "1"),
+            *("-c:a", "libopus", "-b:a", AUDIO_BITRATE),
+        ),
+    )
+    if result.returncode == 0:
         return True
-    error = stderr.decode(errors="replace")
-    if "does not contain any stream" in error or "matches no streams" in error:
+    if (
+        "does not contain any stream" in result.stderr
+        or "matches no streams" in result.stderr
+    ):
         return False
-    raise RuntimeError(f"ffmpeg could not convert {source.name}: {error.strip()}")
+    raise RuntimeError(f"ffmpeg could not convert {source.name}: {result.stderr}")
 
 
 async def ogg_opus_bytes(data: bytes) -> Optional[bytes]:

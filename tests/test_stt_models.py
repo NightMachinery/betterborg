@@ -16,7 +16,7 @@ from unittest.mock import patch
 
 import llm
 
-from uniborg import bot_util, stt_models
+from uniborg import bot_util, ffmpeg, stt_models
 
 FFMPEG = shutil.which("ffmpeg")
 
@@ -37,7 +37,7 @@ class AudioCancellationTests(unittest.IsolatedAsyncioTestCase):
             return child
 
         try:
-            with patch.object(stt_models.asyncio, "create_subprocess_exec", launch):
+            with patch.object(ffmpeg.asyncio, "create_subprocess_exec", launch):
                 task = asyncio.create_task(stt_models._to_ogg_opus(Path("source"), Path("target")))
                 await asyncio.wait_for(started.wait(), 2)
                 task.cancel()

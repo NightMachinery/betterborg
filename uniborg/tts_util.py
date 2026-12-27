@@ -9,7 +9,7 @@ import os
 import struct
 import asyncio
 from typing import Optional
-from uniborg import gemini_providers, prompts, util, llm_util
+from uniborg import ffmpeg, gemini_providers, prompts, util, llm_util
 from uniborg.llm_util import handle_error
 
 import aiofiles
@@ -121,49 +121,17 @@ async def _convert_wav_to_ogg(wav_path: str, ogg_path: str, *, lead_in_ms: int =
 
     LEAD_IN_MS of silence come first, with the sound's first instant faded in.
     """
-    try:
-        # Use asyncio subprocess instead of ffmpeg.run() to avoid blocking
-        cmd = [
-            "ffmpeg",
-            "-i",
-            wav_path,
-            *(
-                ["-af", f"afade=t=in:d=0.01,adelay={lead_in_ms}:all=1"]
-                if lead_in_ms
-                else []
-            ),
-            "-acodec",
-            "libopus",
-            "-ab",
-            "32k",
-            "-ar",
-            "16000",
-            "-ac",
-            "1",
-            "-y",  # Overwrite output
-            ogg_path,
-        ]
-
-        process = await asyncio.create_subprocess_exec(
-            *cmd,
-            stdout=asyncio.subprocess.DEVNULL,
-            stderr=asyncio.subprocess.PIPE,
-        )
-
-        _, stderr = await process.communicate()
-
-        if process.returncode != 0:
-            stderr_text = stderr.decode() if stderr else "Unknown error"
-            raise Exception(f"FFmpeg conversion failed: {stderr_text}")
-
-    except FileNotFoundError:
-        raise Exception(
-            "ffmpeg not found. Please install ffmpeg for TTS voice message support."
-        )
-    except Exception as e:
-        if "FFmpeg conversion failed" in str(e):
-            raise
-        raise Exception(f"Failed to convert WAV to OGG: {str(e)}")
+    silence = f"afade=t=in:d=0.01,adelay={lead_in_ms}:all=1"
+    result = await ffmpeg.convert(
+        wav_path,
+        ogg_path,
+        output_options=(
+            *(("-af", silence) if lead_in_ms else ()),
+            *("-c:a", "libopus", "-b:a", "32k", "-ar", "16000", "-ac", "1"),
+        ),
+    )
+    if result.returncode != 0:
+        raise ffmpeg.FfmpegError(f"FFmpeg conversion failed: {result.stderr}")
 
 
 async def generate_tts_audio(
