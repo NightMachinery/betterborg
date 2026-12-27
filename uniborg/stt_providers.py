@@ -7,7 +7,6 @@ HTTP clients are created inside the STT proxy context, including key validation.
 import asyncio
 import base64
 import json
-import re
 from dataclasses import dataclass
 from functools import partial
 from typing import Optional
@@ -308,12 +307,22 @@ async def transcribe_antigravity(
             media=media,
         )
     text = "".join(chunks).strip()
-    text = re.sub(r"(?s)^\x60\x60\x60(?:json)?\s*(.*?)\s*\x60\x60\x60$", r"\1", text)
+    text = without_code_fence(text)
     if not text:
         raise antigravity.AntigravityError(
             "Antigravity did not return a transcription."
         )
     return text
+
+
+def without_code_fence(text: str) -> str:
+    """TEXT without the code fence around the whole of it, if there is one."""
+    fence = "`" * 3
+    if len(text) < 2 * len(fence) or not (
+        text.startswith(fence) and text.endswith(fence)
+    ):
+        return text
+    return text[len(fence) : -len(fence)].removeprefix("json").strip()
 
 
 def json_prompt(prompt: str, schema) -> str:

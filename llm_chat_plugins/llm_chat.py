@@ -192,6 +192,7 @@ from uniborg import key_sharing
 from uniborg import key_usage
 from uniborg import openai_providers
 from uniborg import title_util
+from uniborg.command_pattern import LINE_ARGUMENT, line_argument
 from uniborg import topic_titles
 from uniborg import llm_models
 from uniborg import llm_chat_config
@@ -7424,31 +7425,31 @@ def register_handlers():
     )(set_key_handler)
     borg.on(
         events.NewMessage(
-            pattern=rf"(?i)^/setopenrouterkey{bot_username_suffix_re}(?:\s+(.*))?\s*$",
+            pattern=rf"(?i)^/setopenrouterkey{bot_username_suffix_re}{LINE_ARGUMENT}\s*$",
             func=lambda e: e.is_private,
         )
     )(set_openrouter_key_handler)
     borg.on(
         events.NewMessage(
-            pattern=rf"(?i)^/setopenaikey{bot_username_suffix_re}(?:\s+(.*))?\s*$",
+            pattern=rf"(?i)^/setopenaikey{bot_username_suffix_re}{LINE_ARGUMENT}\s*$",
             func=lambda e: e.is_private,
         )
     )(set_openai_key_handler)
     borg.on(
         events.NewMessage(
-            pattern=rf"(?i)^/setdeepseekkey{bot_username_suffix_re}(?:\s+(.*))?\s*$",
+            pattern=rf"(?i)^/setdeepseekkey{bot_username_suffix_re}{LINE_ARGUMENT}\s*$",
             func=lambda e: e.is_private,
         )
     )(set_deepseek_key_handler)
     borg.on(
         events.NewMessage(
-            pattern=rf"(?i)^/setmistralkey{bot_username_suffix_re}(?:\s+(.*))?\s*$",
+            pattern=rf"(?i)^/setmistralkey{bot_username_suffix_re}{LINE_ARGUMENT}\s*$",
             func=lambda e: e.is_private,
         )
     )(set_mistral_key_handler)
     borg.on(
         events.NewMessage(
-            pattern=rf"(?i)^/setvertexkey{bot_username_suffix_re}(?:\s+(.*))?\s*$",
+            pattern=rf"(?i)^/setvertexkey{bot_username_suffix_re}{LINE_ARGUMENT}\s*$",
             func=lambda e: e.is_private,
         )
     )(set_vertex_key_handler)
@@ -7513,13 +7514,13 @@ def register_handlers():
     )(share_key_handler)
     borg.on(
         events.NewMessage(
-            pattern=rf"(?i)^/setmodel{bot_username_suffix_re}(?:\s+(.*))?\s*$",
+            pattern=rf"(?i)^/setmodel{bot_username_suffix_re}{LINE_ARGUMENT}\s*$",
             func=lambda e: e.is_private,
         )
     )(set_model_handler)
     borg.on(
         events.NewMessage(
-            pattern=rf"(?i)^/settitlemodel{bot_username_suffix_re}(?:\s+(.*))?\s*$",
+            pattern=rf"(?i)^/settitlemodel{bot_username_suffix_re}{LINE_ARGUMENT}\s*$",
             func=lambda e: e.is_private,
         )
     )(set_title_model_handler)
@@ -7546,7 +7547,7 @@ def register_handlers():
     )(get_system_prompt_here_handler)
     borg.on(
         events.NewMessage(
-            pattern=rf"(?i)^/setmodelhere{bot_username_suffix_re}(?:\s+(.*))?$"
+            pattern=rf"(?i)^/setmodelhere{bot_username_suffix_re}{LINE_ARGUMENT}$"
         )
     )(set_model_here_handler)
     borg.on(
@@ -7562,7 +7563,7 @@ def register_handlers():
     )(get_context_mode_here_handler)
     borg.on(
         events.NewMessage(
-            pattern=rf"(?i)^/setlastn{bot_username_suffix_re}(?:\s+(.*))?$",
+            pattern=rf"(?i)^/setlastn{bot_username_suffix_re}{LINE_ARGUMENT}$",
             func=lambda e: e.is_private,
         )
     )(set_last_n_handler)
@@ -7574,7 +7575,7 @@ def register_handlers():
     )(get_last_n_handler)
     borg.on(
         events.NewMessage(
-            pattern=rf"(?i)^/setlastnhere{bot_username_suffix_re}(?:\s+(.*))?$"
+            pattern=rf"(?i)^/setlastnhere{bot_username_suffix_re}{LINE_ARGUMENT}$"
         )
     )(set_last_n_here_handler)
     borg.on(
@@ -7582,7 +7583,7 @@ def register_handlers():
     )(get_last_n_here_handler)
     borg.on(
         events.NewMessage(
-            pattern=rf"(?i)^/setthreadlastn{bot_username_suffix_re}(?:\s+(.*))?$",
+            pattern=rf"(?i)^/setthreadlastn{bot_username_suffix_re}{LINE_ARGUMENT}$",
             func=lambda e: e.is_private,
         )
     )(set_thread_last_n_handler)
@@ -7627,13 +7628,13 @@ def register_handlers():
     )(group_activation_mode_handler)
     borg.on(
         events.NewMessage(
-            pattern=rf"(?i)^/setthink{bot_username_suffix_re}(?:\s+(.*))?$",
+            pattern=rf"(?i)^/setthink{bot_username_suffix_re}{LINE_ARGUMENT}$",
             func=lambda e: e.is_private,
         )
     )(set_think_handler)
     borg.on(
         events.NewMessage(
-            pattern=rf"(?i)^/setthinkhere{bot_username_suffix_re}(?:\s+(.*))?$"
+            pattern=rf"(?i)^/setthinkhere{bot_username_suffix_re}{LINE_ARGUMENT}$"
         )
     )(set_think_here_handler)
     borg.on(
@@ -7656,7 +7657,7 @@ def register_handlers():
     )(json_mode_handler)
     borg.on(
         events.NewMessage(
-            pattern=rf"(?i)^/stream{bot_username_suffix_re}(?:\s+(?P<args>.*))?\s*$",
+            pattern=rf"(?i)^/stream{bot_username_suffix_re}{line_argument('args')}\s*$",
             func=lambda e: e.is_private,
         )
     )(stream_handler)

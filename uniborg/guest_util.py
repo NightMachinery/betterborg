@@ -417,7 +417,7 @@ def _mention_patterns(username: Usernames) -> tuple:
     return (
         re.compile(rf"(?<![\w@])@{name}(?!\w)", re.IGNORECASE),
         re.compile(rf"^\s*@{name}(?!\w){MENTION_SEPARATORS}", re.IGNORECASE),
-        re.compile(rf"[\s,]*(?<![\w@])@{name}(?!\w)\s*$", re.IGNORECASE),
+        re.compile(rf"(?<![\w@])@{name}(?!\w)\s*$", re.IGNORECASE),
     )
 
 
@@ -497,6 +497,8 @@ def strip_mention(message: Any, *, username: Usernames) -> bool:
         if match is None:
             return True
         start, end = 0, match.start()
+        while end and (text[end - 1] == "," or text[end - 1].isspace()):
+            end -= 1
     message.entities = _cut_entities(
         message.entities,
         start=_utf16_offset(text, start),

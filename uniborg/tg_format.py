@@ -145,7 +145,7 @@ _FOOTNOTE_NAME_RE = re.compile(r"[^\s\[\]^]+")
 _FOOTNOTE_REF_RE = re.compile(r"\[\^[^\s\[\]^]+\]")
 _BACKTICK_RUN_RE = re.compile(r"`+")
 #: A pipe, with the backslashes before it doubled so they stay literal.
-_CELL_PIPE_RE = re.compile(r"(\\*)\|")
+_CELL_PIPE_RE = re.compile(r"(?<!\\)(\\*)\|")
 
 UnsupportedFn = Callable[[str], None]
 

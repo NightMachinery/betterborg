@@ -138,6 +138,7 @@ The preferred pattern is to decouple the handler definition from its registratio
 - Provide clear, concise descriptions for user guidance.
 - Commands are registered with Telegram via `SetBotCommandsRequest` using the BOT_COMMANDS list.
 - Missing commands from this list won't appear in the Telegram UI command suggestions.
+- A pattern runs on everybody's messages before the handler's own checks, so it must fail fast on any text. For an optional argument use `LINE_ARGUMENT` of `uniborg/command_pattern.py` instead of `(?:\s+(.*))?`; `tests/test_command_patterns.py` times the patterns of the public bots.
 - The `/help` command of the plugin should include information about the important commands the plugin has. You might need to update the info this command shows.
 
 **Registration Pattern:**

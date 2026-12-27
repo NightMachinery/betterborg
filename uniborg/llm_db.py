@@ -21,6 +21,7 @@ from sqlalchemy.ext.declarative import declarative_base
 from telethon import events
 
 from uniborg import state_paths
+from uniborg.command_pattern import LINE_ARGUMENT
 from uniborg.constants import BOT_META_INFO_PREFIX, GEMINI_API_KEYS
 from uniborg.username_util import Usernames, username_pattern
 from uniborg.llm_util import (
@@ -95,7 +96,7 @@ def api_key_command_pattern(service: str, bot_username: Usernames | None = None)
     username_suffix = ""
     if bot_username:
         username_suffix = rf"(?:@{username_pattern(bot_username)})?"
-    return rf"(?i)^/{command}{username_suffix}(?:\s+(.*))?\s*$"
+    return rf"(?i)^/{command}{username_suffix}{LINE_ARGUMENT}\s*$"
 
 
 def gemini_api_key_command_pattern(bot_username: Usernames | None = None) -> str:

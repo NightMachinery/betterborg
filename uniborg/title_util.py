@@ -8,7 +8,6 @@ docs/title_model.md.
 
 import asyncio
 import json
-import re
 from datetime import datetime, timedelta, timezone
 from typing import Awaitable, Callable, Optional, Type, TypeVar
 
@@ -94,14 +93,11 @@ def _json_instructions(schema: Type[BaseModel]) -> str:
 
 def parse_json_reply(text: str, schema: Type[SchemaT]) -> SchemaT:
     """Validate the JSON object in a model's plain-text reply."""
-    stripped = text.strip()
-    fenced = re.fullmatch(r"```(?:json)?\s*(.*?)\s*```", stripped, flags=re.DOTALL)
-    if fenced:
-        stripped = fenced.group(1)
-    start, end = stripped.find("{"), stripped.rfind("}")
+    #: Whatever is around the object, such as a code fence, is left out.
+    start, end = text.find("{"), text.rfind("}")
     if start == -1 or end < start:
         raise ValueError("The reply holds no JSON object.")
-    return schema.model_validate_json(stripped[start : end + 1])
+    return schema.model_validate_json(text[start : end + 1])
 
 
 async def complete_structured(
