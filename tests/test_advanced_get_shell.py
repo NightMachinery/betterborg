@@ -31,6 +31,7 @@ from uniborg import (
     shell_stream,
     stream_driver,
     tg_compat,
+    tg_format,
     util,
 )
 from uniborg.shell_settings import FinalMode, ShellPrefs, ShellSettings
@@ -1678,11 +1679,13 @@ class GuestLiveTests(_GuestTestCase):
         self.assertEqual(self.edits[-1]["text"], final)
         self.assertEqual(ran, [])
 
-    def test_a_producer_error_shows_an_id_and_the_log_has_the_traceback(self):
+    def _guest_error(self, message):
+        """The final answer and the log entry when a command raises MESSAGE."""
+
         async def capture(*, job, **kwargs):
             job.try_start()
             await asyncio.sleep(0.6)
-            raise RuntimeError("boom in /srv/private")
+            raise RuntimeError(message)
 
         with patch.object(util, "simple_run_capture", capture), self.assertLogs(
             self.plugin.logger, "ERROR"
@@ -1691,13 +1694,35 @@ class GuestLiveTests(_GuestTestCase):
 
         first, final = [edit["text"] for edit in self.edits]
         self.assertTrue(first.startswith("⏳ #"))
-        for private in ("boom", "RuntimeError", "Traceback", "/srv"):
-            self.assertNotIn(private, final)
-        error_id = re.search(r"Error ID: ([0-9a-f-]{36})", final).group(1)
         (entry,) = logs.output
-        self.assertIn(error_id, entry)
-        self.assertIn("RuntimeError: boom in /srv/private", entry)
         self.assertEqual(shell_stream.JOBS, {})
+        return final, entry
+
+    def test_a_producer_error_shows_the_text_of_the_log_without_keys(self):
+        key = "sk-" + "a1B2" * 8
+        login = "someone:hunter2"
+        final, entry = self._guest_error(
+            f"boom with {key} through socks5://{login}@proxy.example:1080"
+        )
+
+        error_id = re.search(r"Error ID: ([0-9a-f-]{36})", final).group(1)
+        self.assertIn(error_id, entry)
+        shown = final.split("\n", 1)[1]
+        self.assertTrue(shown.startswith("Traceback"))
+        self.assertIn("RuntimeError: boom with [redacted] through", shown)
+        self.assertIn(shown.strip(), entry)
+        for text in (final, entry):
+            self.assertNotIn(key, text)
+            self.assertNotIn(login, text)
+
+    def test_a_long_producer_error_fits_and_keeps_its_end(self):
+        key = "sk-" + "a1B2" * 8
+        final, entry = self._guest_error("😀" * 5000 + f" {key} the end")
+
+        self.assertLessEqual(tg_format.utf16_len(final), self.plugin.GUEST_TEXT_LIMIT)
+        self.assertIn("Error ID: ", final)
+        self.assertTrue(final.rstrip().endswith("[redacted] the end"))
+        self.assertIn("😀" * 5000, entry)
 
     def test_the_renderer_follows_the_callers_setting(self):
         self.assertEqual(self.run_guest(["50%\r100%\n"])[-1], "100%")

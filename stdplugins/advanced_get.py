@@ -1191,7 +1191,7 @@ GUEST_CAPTION_LIMIT = guest_util.CAPTION_LIMIT_UNITS
 #: Room left for the footer after the output block.
 GUEST_FOOTER_RESERVE = 300
 GUEST_OUTPUT_FILE = "output.txt"
-GUEST_ERROR = "Something went wrong here; the log has the details. (Error ID: {})"
+GUEST_ERROR = "Julia encountered an exception. :( (Error ID: {})"
 
 _guest_claims = guest_util.QueryClaims(
     backend=guest_util.redis_claim_backend(redis_util.get_redis)
@@ -1264,6 +1264,18 @@ def _plain_answer(output, *, footer_lines, limit=GUEST_TEXT_LIMIT):
     budget = limit - (tg_format.utf16_len(footer) + 2 if footer else 0)
     body = tg_format.truncate_utf16(output, budget)
     return f"{body}\n\n{footer}" if footer else body
+
+
+def _error_answer(error, *, error_id, limit=GUEST_TEXT_LIMIT):
+    """The answer text for a failed command: ERROR, a redacted traceback.
+
+    One that is too long loses its start, as its end says what went wrong.
+    """
+    head = GUEST_ERROR.format(error_id) + "\n"
+    budget = limit - tg_format.utf16_len(head)
+    if tg_format.utf16_len(error) > budget:
+        error = "…" + tg_format.tail_utf16(error, budget - 1)
+    return head + error
 
 
 def _write_output(output, *, cwd):
@@ -1518,14 +1530,11 @@ async def guest_shell(query):
         try:
             await _run_guest_shell(query, request, answer)
         except Exception as exc:
-            #: Everyone in the chat sees the answer.
             error_id = uuid.uuid4()
-            logger.error(
-                "Guest shell, error %s:\n%s", error_id, redaction.exception_text(exc)
-            )
-            await answer.finalize(
-                text=_plain_answer(GUEST_ERROR.format(error_id), footer_lines=[])
-            )
+            #: Everyone in the chat sees the answer, so no key may be in it.
+            error = redaction.exception_text(exc)
+            logger.error("Guest shell, error %s:\n%s", error_id, error)
+            await answer.finalize(text=_error_answer(error, error_id=error_id))
 
 
 guest_util.register_guest_handler(

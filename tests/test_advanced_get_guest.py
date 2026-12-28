@@ -410,7 +410,7 @@ class GuestShellTests(_GuestTestCase):
 
         final = self.edits[-1]["text"]
         self.assertIn("Error ID", final)
-        self.assertNotIn("boom", final)
+        self.assertIn("RuntimeError: boom", final)
         self.assertEqual(list(Path(self.dl_base).iterdir()), [])
 
     def test_a_brish_command_runs_on_the_shell_pool(self):
