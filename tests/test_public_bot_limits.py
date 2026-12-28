@@ -130,6 +130,68 @@ class SpeechTests(_PluginTest):
         self.assertIn(str(limit), event.reply.await_args.args[0])
 
 
+class ReplyChainTests(_PluginTest):
+    PLUGIN = "tts_plugins/tts_bot.py"
+
+    def message(self, message_id, **fields):
+        fields.setdefault("reply_to_msg_id", message_id - 1)
+        return SimpleNamespace(
+            id=message_id, text="a", file=None, media=None, grouped_id=None, **fields
+        )
+
+    def setUp(self):
+        super().setUp()
+        plugin = self.plugin
+        for target, name, value in (
+            (plugin.tts_util, "generate_tts_audio", AsyncMock(return_value=None)),
+            (plugin.llm_db, "get_api_key", lambda **_: "key"),
+            (plugin.llm_db, "is_awaiting_key", lambda user_id: False),
+            (plugin.user_manager, "get_prefs", lambda user_id: plugin.UserPrefs()),
+        ):
+            patcher = patch.object(target, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    async def speak(self, message, client):
+        event = SimpleNamespace(
+            **{**vars(message), "text": "read"},
+            sender_id=42,
+            chat=object(),
+            chat_id=5,
+            is_reply=True,
+            message=message,
+            reply=AsyncMock(return_value=AsyncMock()),
+            client=client,
+        )
+        await self.plugin.message_handler(event, log_p=False)
+
+    def test_a_long_chain_is_read_up_to_a_limit(self):
+        client = AsyncMock()
+        client.get_messages = AsyncMock(side_effect=lambda chat, ids: self.message(ids))
+        asyncio.run(self.speak(self.message(500), client))
+        self.assertEqual(client.get_messages.await_count, self.plugin.MAX_ANCESTORS)
+
+    def test_a_user_has_two_requests_at_a_time(self):
+        running, most = 0, 0
+
+        async def get_messages(chat, ids):
+            nonlocal running, most
+            running += 1
+            most = max(most, running)
+            await asyncio.sleep(0.01)
+            running -= 1
+
+        async def run():
+            client = AsyncMock()
+            client.get_messages = get_messages
+            await asyncio.gather(
+                *(self.speak(self.message(i), client) for i in range(10, 15))
+            )
+
+        asyncio.run(run())
+        self.assertEqual(most, 2)
+
+
 class PapersTests(_PluginTest):
     PLUGIN = "papersonegai_plugins/papersonegai.py"
 

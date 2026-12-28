@@ -1,5 +1,6 @@
 from pynight.common_icecream import ic
 import asyncio
+import contextlib
 import json
 import os
 import shutil
@@ -19,6 +20,7 @@ from uniborg import (
     llm_db,
     llm_util,
     request_limits,
+    topics,
     tts_util,
     util,
 )
@@ -172,6 +174,11 @@ async def _log_tts_generation(
 # --- Event and Command Handlers ---
 
 
+#: How far up a reply chain the bot reads; each step is a request to Telegram.
+MAX_ANCESTORS = 30
+SPEECH_SLOTS = request_limits.UserSlots(2)
+
+
 async def message_handler(event, *, log_p=True):
     """Main handler for generating TTS from user messages and files."""
     if not event.text:
@@ -197,6 +204,20 @@ async def message_handler(event, *, log_p=True):
         await asyncio.sleep(0.2)
 
     status_message = await event.reply("Processing...")
+    slot = (
+        contextlib.nullcontext()
+        if await util.isAdmin(event)
+        else SPEECH_SLOTS.wait(event.sender_id)
+    )
+    async with slot:
+        await _speak(
+            event, api_key=api_key, status_message=status_message, log_p=log_p
+        )
+
+
+async def _speak(event, *, api_key, status_message, log_p):
+    """Reads out the text of EVENT and of what it replies to."""
+    group_id = event.grouped_id
     temp_dir = Path(tempfile.mkdtemp(prefix="tts_bot_"))
     ogg_file_path = None
 
@@ -206,14 +227,16 @@ async def message_handler(event, *, log_p=True):
         if event.is_reply:
             try:
                 message = event.message
-                while message and message.reply_to_msg_id:
+                while (
+                    message
+                    and (reply_id := topics.reply_id_here(message))
+                    and len(initial_messages) <= MAX_ANCESTORS
+                ):
                     message = await event.client.get_messages(
-                        event.chat_id, ids=message.reply_to_msg_id
+                        event.chat_id, ids=reply_id
                     )
                     if message:
                         initial_messages.append(message)
-                    else:
-                        break
             except Exception as e:
                 print(f"TTS Bot: Could not fetch full reply chain: {e}")
 
