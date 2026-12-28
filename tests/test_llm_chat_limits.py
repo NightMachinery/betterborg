@@ -241,15 +241,25 @@ class HistoryTextTests(unittest.TestCase):
             {"turns": [{"role": "user", "content": letter * 40}], "answer": "ok"}
             for letter in "abc"
         ]
-        turns = asyncio.run(
-            plugin._restored_chain(chain, media_part=None, max_characters=85)
-        )
+
+        def restored(max_characters=None):
+            warnings = []
+            turns = asyncio.run(
+                plugin._restored_chain(
+                    chain,
+                    media_part=None,
+                    max_characters=max_characters,
+                    warnings=warnings,
+                )
+            )
+            return [turn["content"] for turn in turns], warnings
+
         self.assertEqual(
-            [turn["content"] for turn in turns], ["b" * 40, "ok", "c" * 40, "ok"]
+            restored(85),
+            (["b" * 40, "ok", "c" * 40, "ok"], [plugin.HISTORY_CUT_WARNING]),
         )
-        self.assertEqual(
-            len(asyncio.run(plugin._restored_chain(chain, media_part=None))), 6
-        )
+        turns, warnings = restored()
+        self.assertEqual((len(turns), warnings), (6, []))
 
 
 class ExportTests(unittest.TestCase):

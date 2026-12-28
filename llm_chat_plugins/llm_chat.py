@@ -16538,11 +16538,16 @@ async def _restored_content(content, *, media_part):
 
 
 async def _restored_chain(
-    chain: list, *, media_part, max_characters: Optional[int] = None
+    chain: list,
+    *,
+    media_part,
+    max_characters: Optional[int] = None,
+    warnings: Optional[list] = None,
 ) -> list:
     """The turns of CHAIN's records, oldest first, with their media rebuilt.
 
-    The oldest are left out when their text exceeds MAX_CHARACTERS (None: any).
+    The oldest are left out when their text exceeds MAX_CHARACTERS (None: any),
+    and WARNINGS then gets a note for the user.
     """
     stored = [
         turn
@@ -16557,6 +16562,8 @@ async def _restored_chain(
     for turn in reversed(stored):
         characters += _text_size(turn["content"])
         if max_characters is not None and characters > max_characters:
+            if warnings is not None:
+                warnings.append(HISTORY_CUT_WARNING)
             break
         content = await _restored_content(turn["content"], media_part=media_part)
         turns.append({"role": turn["role"], "content": content})
@@ -16695,6 +16702,7 @@ async def _run_guest_answer(
                 if text_limit is None
                 else text_limit - sum(_text_size(e["content"]) for e in history)
             ),
+            warnings=restore_warnings,
         )
         append_runtime_context_to_latest_user_message(
             history, get_runtime_context_text()
