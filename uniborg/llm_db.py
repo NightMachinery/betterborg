@@ -19,7 +19,7 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.declarative import declarative_base
 from telethon import events
 
-from uniborg import redaction, state_paths
+from uniborg import redaction, state_paths, util
 from uniborg.command_pattern import LINE_ARGUMENT
 from uniborg.constants import BOT_META_INFO_PREFIX, GEMINI_API_KEYS
 from uniborg.username_util import Usernames, username_pattern
@@ -383,7 +383,7 @@ def user_gemini_rotate_keys_p(
     require_global_p: bool = True,
     scope: str = "chat",
 ) -> bool:
-    if str(user_id) != "195391705":
+    if not util.is_admin_by_id(user_id):
         return False
     if require_global_p and not rotate_keys_p:
         return False

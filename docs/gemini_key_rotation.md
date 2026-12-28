@@ -5,10 +5,10 @@ This document describes the current Gemini API key rotation behavior for the cha
 ## Summary
 
 - Rotation is **disabled by default per user** and must be toggled with the undocumented `/rotateKeys` command.
-- Rotation is **admin-only** (user id `195391705`).
+- Rotation is **admin-only**: for the accounts in `borg_admins_file` and `borg_admins`.
 - Rotation is only used when three conditions are true:
   1. The global flag for the plugin is enabled.
-  2. The admin id check passes.
+  2. The admin check passes.
   3. The per-user in-memory toggle for that plugin scope is enabled.
 - Rotation uses keys from `~/.gemini_api_keys`, one per line (blank lines and `#` comments are ignored).
 
