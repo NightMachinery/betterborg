@@ -545,7 +545,8 @@ async def generate_image(prompt: str, user_id: int) -> list:
             config.aspect_ratio = prefs.aspect_ratio
 
         # Generate images
-        response = client.models.generate_images(
+        response = await asyncio.to_thread(
+            client.models.generate_images,
             model=prefs.model,
             prompt=prompt,
             config=config,
