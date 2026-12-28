@@ -29,7 +29,7 @@ from uniborg import (
 
 BOT_USERNAME = "julia_bot"
 BOT_ID = 999
-ADMIN = 195391705
+ADMIN = 1001
 STRANGER = 555
 NOW = datetime.datetime(2026, 9, 30, 12, 0, tzinfo=datetime.timezone.utc)
 PLUGIN_PATH = Path(__file__).resolve().parents[1] / "stdplugins" / "advanced_get.py"
@@ -408,7 +408,9 @@ class GuestShellTests(_GuestTestCase):
         with patch.object(util, "simple_run_capture", capture):
             self._run(_query(f"@{BOT_USERNAME} .aa printf x"))
 
-        self.assertIn("RuntimeError: boom", self.edits[-1]["text"])
+        final = self.edits[-1]["text"]
+        self.assertIn("Error ID", final)
+        self.assertNotIn("boom", final)
         self.assertEqual(list(Path(self.dl_base).iterdir()), [])
 
     def test_a_brish_command_runs_on_the_shell_pool(self):

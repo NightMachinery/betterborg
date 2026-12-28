@@ -300,9 +300,10 @@ What one request may cost a bot, and what the bots keep, is in
 [[file:docs/request_limits.md][docs/request_limits.md]].
 
 ** who is an admin
-Commands count only from the admins' accounts, known by their user ids: the list
-in =uniborg/util.py=, or the file that =borg_admins_file= names (one id per
-line). A channel post, a message by the bot itself or via a bot, and membership
+Commands count only from the admins' accounts, known by their user ids: those in
+the file that =borg_admins_file= names (one id per line), and those in
+=borg_admins= (with commas between them). Without either, nobody is an admin, and
+the shell bot does not start. A channel post, a message by the bot itself or via a bot, and membership
 of a chat give no rights. The same rule holds for every bot.
 
 ** formulas and file search

@@ -191,10 +191,9 @@ os_aio = aioify(os)
 subprocess_aio = aioify(subprocess)
 borg: TelegramClient = None  # is set by init
 ##
-admins = [
-    # "Arstar",
-    195391705,
-]
+#: The user ids of the admins, from `borg_admins_file` and `borg_admins`. Nobody is
+#: an admin by default.
+admins = []
 
 
 def _admin_id(entry: str, *, where: str) -> int:
@@ -233,7 +232,6 @@ def admin_ids_from_text(text: str) -> list:
     ]
 
 
-#: `borg_admins_file` replaces the list above, which keeps ids out of this code.
 if os.environ.get("borg_admins_file"):
     admins = admin_ids_from_file(os.environ["borg_admins_file"])
 for admin in admin_ids_from_text(os.environ.get("borg_admins", "")):
@@ -296,6 +294,15 @@ BRISH_BOOT_CMD = "export JBRISH=y ; unset FORCE_INTERACTIVE" + (
 if SHELL_UMASK is not None:
     #: The shells of brish's own `z`, which start at their first use.
     bsh.boot_cmd = f"umask {SHELL_UMASK:03o}"
+
+
+def require_admins() -> None:
+    """Stops a bot that only admins can use when it would have none."""
+    if not admins:
+        raise RuntimeError(
+            "No admin is configured. Set borg_admins_file to a file with one user id"
+            " per line, or borg_admins to ids with commas between them."
+        )
 
 
 def require_brish_quoting(find_spec=importlib.util.find_spec) -> None:

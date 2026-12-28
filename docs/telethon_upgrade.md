@@ -356,7 +356,7 @@ instance and restart. Telethon's own behaviour comes back unchanged.
 ## Checking what an instance can use: `.tgcaps`
 
 `.tgcaps` is an admin-only command in `uniborg/_core.py`, so every instance has
-it. Only the logged-in account itself and the admins in `uniborg/util.py` can
+it. Only the logged-in account itself and the configured admins can
 use it. It replies with one `name: value` line per capability, then a
 `safety_nets:` line holding `borg.safety_stats.summary()` when the safety nets
 were installed. Each call makes one fresh `get_me()`, because BotFather

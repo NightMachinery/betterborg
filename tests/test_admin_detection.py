@@ -10,7 +10,7 @@ from telethon._updates import EntityCache
 
 from uniborg import guest_util, util
 
-ADMIN = 195391705
+ADMIN = 1001
 STRANGER = 555
 ADMINS = [ADMIN]
 GROUP_ID = 888

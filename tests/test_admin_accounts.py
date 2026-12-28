@@ -7,6 +7,8 @@ import logging
 import os
 from pathlib import Path
 import shutil
+import subprocess
+import sys
 from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, patch
@@ -241,6 +243,27 @@ class TestAdminsFile:
             with pytest.raises(ValueError) as error:
                 util.admin_ids_from_text(text)
             assert "secretname" not in str(error.value)
+
+    def test_nobody_is_an_admin_by_default(self):
+        code = (
+            "from uniborg import util; print(util.admins);"
+            "print(util.is_admin_by_id(1)); util.require_admins()"
+        )
+        env = {k: v for k, v in os.environ.items() if not k.startswith("borg_admins")}
+
+        def start(**setting):
+            return subprocess.run(
+                [sys.executable, "-c", code],
+                cwd=PLUGINS.parent,
+                env={**env, **setting},
+                capture_output=True,
+                text=True,
+            )
+
+        none = start()
+        assert none.stdout.split() == ["[]", "False"]
+        assert none.returncode != 0 and "No admin is configured" in none.stderr
+        assert start(borg_admins="1").stdout.split() == ["[1]", "True"]
 
     def test_a_missing_file_stops_the_bot(self, tmp_path):
         with pytest.raises(OSError):

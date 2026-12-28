@@ -14,7 +14,7 @@ from uniborg.shell_settings import FinalMode, ShellPrefs, ShellSettings
 from uniborg.storage import UserStorage
 from uniborg.stream_driver import StreamMode
 
-USER = 195391705
+USER = 1001
 ROOT = Path(__file__).resolve().parent.parent
 
 

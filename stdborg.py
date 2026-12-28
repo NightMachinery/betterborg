@@ -15,7 +15,7 @@ from pathlib import Path
 import sys
 import socks
 from uniborg import Uniborg, redaction, shell_stream
-from uniborg.util import executor, require_brish_quoting
+from uniborg.util import executor, require_admins, require_brish_quoting
 from watchfiles import awatch, Change
 from brish import zp
 
@@ -36,6 +36,7 @@ async def borg_init(background_mode=True):
     plugin_path = os.environ.get("borg_plugin_path", "stdplugins")
     shell_p = Path(plugin_path).name == "stdplugins"
     if shell_p:
+        require_admins()
         require_brish_quoting()
     session = os.environ.get("borg_session", "stdborg")
     if proxy_port != None:
