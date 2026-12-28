@@ -1,7 +1,6 @@
 import os
 import atexit
 import re
-import traceback
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
@@ -20,7 +19,7 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.declarative import declarative_base
 from telethon import events
 
-from uniborg import state_paths
+from uniborg import redaction, state_paths
 from uniborg.command_pattern import LINE_ARGUMENT
 from uniborg.constants import BOT_META_INFO_PREFIX, GEMINI_API_KEYS
 from uniborg.username_util import Usernames, username_pattern
@@ -424,7 +423,7 @@ def _load_gemini_rotate_keys() -> list[tuple[str, int]]:
     except FileNotFoundError:
         return []
     except Exception as e:
-        print(f"Failed to load Gemini rotate keys: {e}")
+        print(f"Failed to load Gemini rotate keys: {redaction.describe(e)}")
         return []
 
 
@@ -522,7 +521,7 @@ async def request_api_key_message(event, service: str = "gemini"):
         if hasattr(event, "reply") and not event.is_private:
             await send_info_message(event, "I've sent you a private message for setup.")
     except Exception as e:
-        print(f"Could not send PM to {user_id}. Error: {e}")
+        print(f"Could not send PM to {user_id}. Error: {redaction.describe(e)}")
 
         cancel_key_flow(user_id)
 
@@ -552,15 +551,15 @@ async def _save_key_with_error_handling(event, user_id, service, key):
             await send_info_message(
                 event, "A database error occurred. Please report this to the developer."
             )
-            print(f"Database error for user {user_id}: {traceback.format_exc()}")
+            print(f"Database error for user {user_id}")
+            redaction.print_exception()
         return False
     except Exception:
         await send_info_message(
             event, "An unexpected error occurred while saving your key."
         )
-        print(
-            f"Unexpected error saving key for user {user_id}: {traceback.format_exc()}"
-        )
+        print(f"Unexpected error saving key for user {user_id}")
+        redaction.print_exception()
         return False
 
 

@@ -14,7 +14,7 @@ import os.path
 from pathlib import Path
 import sys
 import socks
-from uniborg import Uniborg, shell_stream
+from uniborg import Uniborg, redaction, shell_stream
 from uniborg.util import executor, require_brish_quoting
 from watchfiles import awatch, Change
 from brish import zp
@@ -29,6 +29,7 @@ async def borg_init(background_mode=True):
     loop.set_default_executor(executor)
 
     logging.basicConfig(level=logging.INFO)
+    redaction.redact_logs()
     proxy = None
     proxy_port = os.environ.get("borgp")
     log_chat = os.environ.get("borg_log_chat", None)

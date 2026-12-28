@@ -68,7 +68,7 @@ class ConnectionErrorTests(unittest.TestCase):
         ), patch.object(
             llm_util.util, "discreet_send", AsyncMock()
         ) as send, patch.object(
-            llm_util.traceback, "print_exc"
+            llm_util.redaction, "print_exception"
         ):
             asyncio.run(
                 llm_util.handle_llm_error(

@@ -1,9 +1,10 @@
 from pynight.common_icecream import ic
-import traceback
 from uniborg import util
 from uniborg import llm_db
 from uniborg import guest_util
 from uniborg import gemini_providers
+from uniborg import redaction
+from uniborg.redaction import redact_secrets
 from uniborg.constants import BOT_META_INFO_PREFIX
 import llm
 from pathlib import Path
@@ -557,7 +558,7 @@ async def _handle_common_error_cases(
                                     error_message += f"**More info:** {link['url']}\n\n"
 
             except (json.JSONDecodeError, KeyError) as parse_error:
-                print(f"Error parsing rate limit JSON: {parse_error}")
+                print(f"Error parsing rate limit JSON: {redaction.describe(parse_error, secrets=secrets)}")
                 # Fallback to simple message extraction
                 # match = re.search(r'"message":\s*"([^"]+)"', original_msg)
                 # if match:
@@ -607,8 +608,8 @@ async def _handle_common_error_cases(
                     event, error_message, reply_to=event.message, parse_mode="md"
                 )
         except Exception as e:
-            traceback.print_exc()
-            print(f"Error while sending/editing rate limit exception message: {e}")
+            redaction.print_exception(e, secrets=secrets)
+            print(f"Error while sending/editing rate limit exception message: {redaction.describe(e, secrets=secrets)}")
         return True
 
     error_message = f"{BOT_META_INFO_PREFIX}\n\n{str(exception)}\n"
@@ -633,8 +634,8 @@ async def _handle_common_error_cases(
                     parse_mode="md",
                 )
         except Exception as e:
-            traceback.print_exc()
-            print(f"Error while sending/editing user reply exception message: {e}")
+            redaction.print_exception(e, secrets=secrets)
+            print(f"Error while sending/editing user reply exception message: {redaction.describe(e, secrets=secrets)}")
         return True
 
     # Special handling for invalid/suspended API keys
@@ -689,7 +690,7 @@ async def _handle_common_error_cases(
                             error_reason = "CONSUMER_SUSPENDED"
                             break
             except Exception as parse_err:
-                print(f"Error parsing API key error details: {parse_err}")
+                print(f"Error parsing API key error details: {redaction.describe(parse_err, secrets=secrets)}")
 
         # Build user-friendly message
         if error_reason == "CONSUMER_SUSPENDED":
@@ -743,7 +744,7 @@ async def _handle_common_error_cases(
                     parse_mode="md",
                 )
         except Exception as e:
-            print(f"Error sending API key error message: {e}")
+            print(f"Error sending API key error message: {redaction.describe(e, secrets=secrets)}")
 
         return True
 
@@ -788,22 +789,12 @@ def connection_failure_message(label: str) -> str:
     )
 
 
-#: The shapes of the providers' keys, for a key that `secrets` does not name.
-API_KEY_RE = re.compile(r"\bAIza[\w-]{30,}|\bAQ\.[\w-]{20,}|\bsk-[\w*-]{8,}")
 #: How Google names the project behind a key; with a shared key, not the user's own.
 GOOGLE_PROJECT_RE = re.compile(r"\b(project_number:|projects?[ /])\d+")
 QUOTA_MESSAGE = (
     "The provider says that a quota or rate limit is used up. "
     "Try again later, or check the limits of the API key."
 )
-
-
-def redact_secrets(text: str, secrets=()) -> str:
-    """TEXT without SECRETS and without anything that looks like an API key."""
-    for secret in secrets:
-        if secret:
-            text = text.replace(secret, "[redacted]")
-    return API_KEY_RE.sub("[redacted]", text)
 
 
 def admin_error_details(exception, *, proxy_url: str = None, secrets=()) -> str:
@@ -907,14 +898,14 @@ async def handle_error(
                 event, user_facing_error, reply_to=event.message, parse_mode="md"
             )
     except Exception as e:
-        print(f"Error while sending/editing error message: {e}")
+        print(f"Error while sending/editing error message: {redaction.describe(e, secrets=secrets)}")
 
     if error_id:
         error_type_prefix = (
             f"{error_type.upper()} " if error_type.upper() != "LLM" else ""
         )
         print(f"--- {error_type_prefix}ERROR ID: {error_id} ---")
-    traceback.print_exc()
+    redaction.print_exception(exception, secrets=secrets)
 
 
 async def handle_llm_error(

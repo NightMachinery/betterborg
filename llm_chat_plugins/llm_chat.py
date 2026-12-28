@@ -9,7 +9,6 @@ from pynight.common_files import (
 from pynight.common_iterable import (
     to_iterable,
 )
-import traceback
 import os
 import time
 import uuid
@@ -200,7 +199,7 @@ from uniborg.llm_models import DEFAULT_REASONING_EFFORT, ModelSpec
 
 # Redis utilities for smart context state persistence
 from uniborg import redis_util
-from uniborg import public_http, request_limits
+from uniborg import public_http, redaction, request_limits
 from uniborg import common_util
 from uniborg import topics
 from uniborg import codex_aliases
@@ -1399,7 +1398,7 @@ async def load_smart_context_states():
         if keys:
             print(f"LLM_Chat: Loaded {len(keys)} smart context states from Redis")
     except Exception as e:
-        print(f"LLM_Chat: Failed to load smart context states from Redis: {e}")
+        print(f"LLM_Chat: Failed to load smart context states from Redis: {redaction.describe(e)}")
         redis_util.note_error(e)
 
 
@@ -1422,7 +1421,7 @@ async def set_smart_context_mode(user_id: int, mode: str):
                 expire_seconds=redis_util.get_long_expire_duration(),
             )
         except Exception as e:
-            print(f"LLM_Chat: Redis set_smart_context_mode failed: {e}")
+            print(f"LLM_Chat: Redis set_smart_context_mode failed: {redaction.describe(e)}")
 
 
 def cancel_input_flow(user_id: int):
@@ -3356,7 +3355,8 @@ async def _close_menu_of(event, flow: dict, *, outcome: str = "Cancelled.") -> N
             menu.chat_id, menu.message_id, text, buttons=None, parse_mode="md"
         )
     except Exception:
-        print(f"Could not close menu {menu}: {traceback.format_exc()}")
+        print(f"Could not close menu {menu}")
+        redaction.print_exception()
 
 
 def _apply_reasoning_choice(
@@ -4115,12 +4115,12 @@ async def _process_audio_url_magic(
         except Exception:
             #: We don't want this URL processed normally at this stage, even if an error happens.
             #: A cancellation (/stop, a disconnect) still propagates.
-            traceback.print_exc()
+            redaction.print_exception()
             logger.error("Audio URL magic: answering the uploaded audio failed")
         return True
 
     except Exception as e:
-        traceback.print_exc()
+        redaction.print_exception()
         logger.error(f"Audio URL magic failed: {e}")
         await send_info_message(event, "❌ Error processing audio URL.")
         return False
@@ -4654,7 +4654,7 @@ async def _call_llm_with_retry(
                 max_retriable_text_length=max_retriable_text_length,
             )
         elif is_500_error:
-            traceback.print_exc()
+            redaction.print_exception(e, secrets=(api_kwargs.get("api_key"),))
             msg = f"LLM call failed after {MAX_RETRIES} attempts."
             print(msg)
             error_message = await _create_server_error_message(
@@ -4988,7 +4988,7 @@ async def _send_image_to_telegram(
             image_io.close()
 
     except Exception as e:
-        print(f"Error sending image to Telegram: {e}")
+        print(f"Error sending image to Telegram: {redaction.describe(e)}")
         return False
 
 
@@ -5026,7 +5026,7 @@ async def _process_image_response(
         try:
             image_bytes = base64.b64decode(image_data, validate=True)
         except Exception as decode_error:
-            print(f"Invalid base64 image data: {decode_error}")
+            print(f"Invalid base64 image data: {redaction.describe(decode_error)}")
             return response_content, False
 
         # Validate decoded image size
@@ -5051,14 +5051,14 @@ async def _process_image_response(
             return response_content, False
 
     except binascii.Error as e:
-        print(f"Base64 decoding error: {e}")
+        print(f"Base64 decoding error: {redaction.describe(e)}")
         return response_content, False
     except ValueError as e:
-        print(f"Image validation error: {e}")
+        print(f"Image validation error: {redaction.describe(e)}")
         return response_content, False
     except Exception as e:
-        print(f"Unexpected error processing image response: {e}")
-        traceback.print_exc()
+        print(f"Unexpected error processing image response: {redaction.describe(e)}")
+        redaction.print_exception()
         return response_content, False
 
 
@@ -5268,7 +5268,7 @@ async def _handle_native_gemini_image_generation(
                     gemini_provider=gemini_provider,
                 )
             elif is_500_error:
-                traceback.print_exc()
+                redaction.print_exception(e, secrets=(api_key,))
                 print(f"Gemini image generation failed after {MAX_RETRIES} attempts.")
                 raise llm_util.TelegramUserReplyException(
                     "The Gemini model's server is currently unavailable (500 Internal Server Error). This is likely an upstream issue. Please try again later."
@@ -5310,7 +5310,7 @@ def get_model_capabilities(model: str) -> Dict[str, bool]:
     try:
         capabilities["vision"] = litellm.supports_vision(model)
     except Exception as e:
-        print(f"Error checking vision support for {model}: {e}")
+        print(f"Error checking vision support for {model}: {redaction.describe(e)}")
     try:
         capabilities["audio_input"] = (
             litellm.supports_audio_input(model)
@@ -5325,7 +5325,7 @@ def get_model_capabilities(model: str) -> Dict[str, bool]:
         )
         #: hardcoding some models because of upstream bugs
     except Exception as e:
-        print(f"Error checking audio input support for {model}: {e}")
+        print(f"Error checking audio input support for {model}: {redaction.describe(e)}")
     try:
         video_input_p = False
         if hasattr(litellm, "supports_video_input"):
@@ -5338,17 +5338,17 @@ def get_model_capabilities(model: str) -> Dict[str, bool]:
 
         capabilities["video_input"] = video_input_p
     except Exception as e:
-        print(f"Error checking video input support for {model}: {e}")
+        print(f"Error checking video input support for {model}: {redaction.describe(e)}")
     try:
         capabilities["audio_output"] = litellm.supports_audio_output(model)
     except Exception as e:
-        print(f"Error checking audio output support for {model}: {e}")
+        print(f"Error checking audio output support for {model}: {redaction.describe(e)}")
 
     try:
         capabilities["pdf_input"] = litellm.utils.supports_pdf_input(model)
 
     except Exception as e:
-        print(f"Error checking PDF input support for {model}: {e}")
+        print(f"Error checking PDF input support for {model}: {redaction.describe(e)}")
         capabilities["pdf_input"] = False
 
     capabilities["image_generation"] = is_image_generation_model(model)
@@ -6152,7 +6152,7 @@ async def _process_media_file(
                         base64.b64decode(content), mime_type
                     )
                 except RuntimeError as exc:
-                    print(f"Could not prepare audio {filename}: {exc}")
+                    print(f"Could not prepare audio {filename}: {redaction.describe(exc)}")
                     return ProcessMediaResult(
                         media_part=None,
                         warnings=[f"Audio file {filename} was skipped: {exc}"],
@@ -6181,8 +6181,8 @@ async def _process_media_file(
             ],
         )
     except Exception as e:
-        print(f"Error processing media {file_id}: {e}")
-        traceback.print_exc()
+        print(f"Error processing media {file_id}: {redaction.describe(e)}")
+        redaction.print_exception()
         return ProcessMediaResult(media_part=None, warnings=[])
 
 
@@ -6246,8 +6246,8 @@ async def _log_conversation(
         with open(log_file_path, "w", encoding="utf-8") as f:
             f.write(formatted_content)
     except Exception as e:
-        print(f"Failed to write chat log for user {event.sender_id}: {e}")
-        traceback.print_exc()
+        print(f"Failed to write chat log for user {event.sender_id}: {redaction.describe(e)}")
+        redaction.print_exception()
 
 
 async def _get_user_metadata_prefix(message: Message) -> str:
@@ -6623,7 +6623,7 @@ async def _create_export_file_reference(message: Message) -> FileReference:
         return FileReference(name=filename, type=file_type, telegram_id=telegram_id)
 
     except Exception as e:
-        print(f"Error creating export file reference: {e}")
+        print(f"Error creating export file reference: {redaction.describe(e)}")
         return FileReference(
             name="unknown_file", type="document", telegram_id=str(message.id)
         )
@@ -7220,7 +7220,7 @@ async def build_conversation_history(
                 else:  # last_N and recent
                     messages_to_process = fetched_messages
             except Exception as e:
-                print(f"LLM_Chat (Bot): Could not fetch from history cache: {e}")
+                print(f"LLM_Chat (Bot): Could not fetch from history cache: {redaction.describe(e)}")
                 messages_to_process = [event.message]
         else:
             messages_to_process = [event.message]
@@ -11978,7 +11978,7 @@ async def _show_codex_quota_panel(event, panel, *, message=None, edit=False):
         except errors.rpcerrorlist.MessageNotModifiedError:
             return
         except Exception as exc:
-            print(f"Codex quota panel edit failed; sending a new message: {exc}")
+            print(f"Codex quota panel edit failed; sending a new message: {redaction.describe(exc)}")
     await send_info_message(event, panel.text, buttons=panel.buttons, parse_mode="md")
 
 
@@ -16141,7 +16141,7 @@ async def _chat_handler(
             try:
                 await response_message.delete()
             except Exception as e:
-                print(f"Error deleting placeholder message: {e}")
+                print(f"Error deleting placeholder message: {redaction.describe(e)}")
 
         if lesson_p:
             _schedule_lesson_notes(

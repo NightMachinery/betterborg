@@ -1,7 +1,6 @@
 from pynight.common_gemini_tts import GEMINI_VOICES
 
 from pynight.common_icecream import ic
-import traceback
 import re
 import tempfile
 import wave

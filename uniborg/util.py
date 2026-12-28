@@ -54,6 +54,7 @@ import signal
 import threading
 from uniborg import util
 from uniborg import guest_util
+from uniborg import redaction
 from uniborg import request_limits
 from uniborg import shell_stream
 from uniborg import state_paths
@@ -537,7 +538,7 @@ async def isAdmin(event, admins=admins, *, additional_admins=(), msg=None) -> bo
             admins=[*admins, *additional_admins],
         )
     except Exception:
-        borg._logger.warning(traceback.format_exc())
+        borg._logger.warning(redaction.exception_text())
         return False
 
 
@@ -731,13 +732,13 @@ async def _messages_to_download(event) -> dict:
 async def handle_exc(event, reply_exc=True):
     #: `reply_exc` should be False for bots facing random users (as opposed to admins).
     ##
-    exc = "Julia encountered an exception. :(\n" + traceback.format_exc()
+    exc = "Julia encountered an exception. :(\n" + redaction.exception_text()
     await send_output(event, exc, shell=(reply_exc), retcode=1)
 
 
 async def handle_exc_chat(chat, reply_exc=True):
     # @todo2 refactor send_output to work with just a chat, not an event
-    exc = "Julia encountered an exception. :(\n" + traceback.format_exc()
+    exc = "Julia encountered an exception. :(\n" + redaction.exception_text()
     await borg.send_message(chat, exc)
 
 
@@ -1167,10 +1168,10 @@ async def remove_potential_file(file, event=None):
                 shutil.rmtree(file)
     except Exception:
         if event is None:
-            print(traceback.format_exc(), file=sys.stderr)
+            redaction.print_exception()
         else:
             await event.reply(
-                "Julia encountered an exception. :(\n" + traceback.format_exc()
+                "Julia encountered an exception. :(\n" + redaction.exception_text()
             )
 
 
@@ -1761,7 +1762,7 @@ async def _resend_chain(
 def _log_file_sending_error(context_name):
     """Log file sending error in a standardized way."""
     print(f"File sending failed in {context_name}:", file=sys.stderr)
-    traceback.print_exc()
+    redaction.print_exception()
 
 
 # Dictionary to track message chains for the edit_message function
@@ -2556,7 +2557,7 @@ async def async_remove_file(file_path: str):
     try:
         await aiofiles.os.remove(file_path)
     except Exception:
-        traceback.print_exc()
+        redaction.print_exception()
         pass  # Ignore cleanup errors
 
 
@@ -2568,7 +2569,7 @@ async def async_remove_dir(dir_path: str):
             None, shutil.rmtree, dir_path, True  # ignore_errors=True
         )
     except Exception:
-        traceback.print_exc()
+        redaction.print_exception()
         pass  # Ignore cleanup errors
 
 
@@ -2696,8 +2697,8 @@ async def _generate_file_data(
                 caption = f"**{result.title}**\n\n{result.short_description[:2000]}"
 
         except Exception as e:
-            print(f"Warning: Failed to generate LLM title: {e}")
-            traceback.print_exc()
+            print(f"Warning: Failed to generate LLM title: {redaction.describe(e)}")
+            redaction.print_exception()
             filename = _generate_random_filename(file_ext)
             caption = f"{default_caption}\n\n(Failed to generate a title.)"
             #: do not put the error in the caption as normal users might see it.

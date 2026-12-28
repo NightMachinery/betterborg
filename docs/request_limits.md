@@ -47,7 +47,8 @@ redirect, must have public addresses only. The answer must be audio, of 500 MB a
 ## Errors
 
 An unexpected error shows an id. The text goes to the log, and to an admin who asks in
-private. A quota error gets a fixed sentence. Keys are removed from every such text.
+private. A quota error gets a fixed sentence. Keys and the logins of proxies are removed
+from every such text and from the logs (`uniborg/redaction.py`).
 
 ## What is kept
 

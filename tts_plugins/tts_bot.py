@@ -5,7 +5,6 @@ import json
 import os
 import shutil
 import tempfile
-import traceback
 import uuid
 from datetime import datetime
 from pathlib import Path
@@ -13,12 +12,12 @@ from pathlib import Path
 from pydantic import BaseModel, Field
 from telethon import events
 
-from uniborg import bot_util
 from uniborg import (
     bot_util,
     callback_util,
     llm_db,
     llm_util,
+    redaction,
     request_limits,
     topics,
     tts_util,
@@ -120,7 +119,7 @@ async def _get_text_from_files(
             )
             text_content_parts.append(f"File: {filename}\n``````\n{file_text}\n``````")
         except Exception:
-            traceback.print_exc()
+            redaction.print_exception()
             warnings.append(f"Could not read `{filename}`")
 
     return "\n\n".join(text_content_parts), warnings
@@ -167,8 +166,8 @@ async def _log_tts_generation(
         with open(log_file_path, "w", encoding="utf-8") as f:
             f.write("\n".join(log_parts))
     except Exception as e:
-        print(f"Failed to write TTS generation log for user {event.sender_id}: {e}")
-        traceback.print_exc()
+        print(f"Failed to write TTS generation log for user {event.sender_id}: {redaction.describe(e)}")
+        redaction.print_exception()
 
 
 # --- Event and Command Handlers ---
@@ -238,7 +237,7 @@ async def _speak(event, *, api_key, status_message, log_p):
                     if message:
                         initial_messages.append(message)
             except Exception as e:
-                print(f"TTS Bot: Could not fetch full reply chain: {e}")
+                print(f"TTS Bot: Could not fetch full reply chain: {redaction.describe(e)}")
 
         # Expand to include all messages in media groups and sort chronologically
         all_messages_to_process = await bot_util.expand_and_sort_messages_with_groups(
@@ -306,7 +305,6 @@ async def _speak(event, *, api_key, status_message, log_p):
         await tts_util.handle_tts_error(
             event=event, exception=e, service="gemini", secrets=(api_key,)
         )
-        traceback.print_exc()
     finally:
         if group_id:
             bot_util.PROCESSED_GROUP_IDS.discard(group_id)

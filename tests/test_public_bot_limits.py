@@ -87,7 +87,7 @@ class SpeechTests(_PluginTest):
     def test_a_failed_file_is_named_without_the_reason(self):
         message = _file_message(1, "a.txt")
         message.download_media.side_effect = OSError("/private/path")
-        with patch.object(self.plugin.traceback, "print_exc"):
+        with patch.object(self.plugin.redaction, "print_exception"):
             text, warnings = self.read(message)
         self.assertEqual((text, warnings), ("", ["Could not read `a.txt`"]))
 

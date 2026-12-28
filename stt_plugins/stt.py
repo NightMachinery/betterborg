@@ -15,7 +15,7 @@ from uniborg import antigravity, antigravity_telegram
 from uniborg import gemini_files, stt_media, stt_preferences, stt_providers
 from uniborg import chatgpt_plan, codex_aliases, key_sharing, key_usage, llm_chat_config
 from uniborg import openai_providers
-from uniborg import ffmpeg, request_limits
+from uniborg import ffmpeg, redaction, request_limits
 from uniborg.constants import (
     GPT_ASTRA,
     GEMINI_FLASH_LATEST,
@@ -31,7 +31,6 @@ from uniborg.constants import (
     STT_RETRY_MAX_DELAY,
 )
 import os
-import traceback
 import llm
 import httpx
 import uuid
@@ -581,7 +580,10 @@ async def _transcribe_with_retry(
             try:
                 current_model = stt_models.load_media_model(current_model_name)
             except Exception as e:
-                print(f"STT: could not load model {current_model_name!r}: {e}")
+                print(
+                    f"STT: could not load model {current_model_name!r}: "
+                    f"{redaction.describe(e, secrets=(api_key,))}"
+                )
                 last_exception = failed[current_model_name] = e
                 global_attempt += STT_RETRIES_PER_MODEL
                 continue
@@ -671,7 +673,7 @@ async def _transcribe_with_retry(
                     global_attempt += STT_RETRIES_PER_MODEL - model_attempt
                     print(
                         f"STT: {current_model_name} refused this API key "
-                        f"({type(e).__name__}: {e}); switching to {next_model_name}."
+                        f"({redaction.describe(e, secrets=(api_key,))}); switching to {next_model_name}."
                     )
                     progress.show(
                         f"{model_label} is not available for this API key; "
@@ -691,7 +693,7 @@ async def _transcribe_with_retry(
                 print(
                     f"STT: attempt {global_attempt}/{total_attempts} "
                     f"(model={current_model_name}, try={model_attempt}/{STT_RETRIES_PER_MODEL}) "
-                    f"failed ({type(e).__name__}: {e}); "
+                    f"failed ({redaction.describe(e, secrets=(api_key,))}); "
                     + (
                         f"switching to {next_model_name} after {delay:.0f}s."
                         if switching
@@ -1226,7 +1228,8 @@ async def _run_fitted_stt_job(
                     if not answer.heard:
                         raise
                     print(
-                        f"STT: {reader} could not read the files without sound: {e!r}"
+                        f"STT: {reader} could not read the files without sound: "
+                        f"{redaction.describe(e, secrets=(job.api_key,))}"
                     )
                     soundless_error = _soundless_failure_reason(e, job.provider)
     finally:
@@ -1362,8 +1365,8 @@ def _log_transcription(event, *, model_name: str, raw: str) -> None:
             f.write(log_content)
 
     except Exception as log_e:
-        print(f"Failed to write transcription log: {log_e}")
-        print(traceback.format_exc())
+        print("Failed to write transcription log")
+        redaction.print_exception(log_e)
 
 
 async def llm_stt(*, cwd, event, model_choice=None, log=True):
