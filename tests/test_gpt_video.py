@@ -13,7 +13,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import openai
-from PIL import Image
+from PIL import Image, ImageChops, ImageStat
 import pytest
 
 from test_gpt_audio import _astra_at
@@ -397,6 +397,54 @@ def test_the_chat_takes_videos_for_astra():
         assert not codex_util.sees_video(GPT_SOL)
     with _astra_at("gpt-6.2-astra"):
         assert not codex_util.sees_video(GPT_ASTRA)
+
+
+def test_a_stretched_video_is_cropped_as_it_is_shown(tmp_path):
+    path = _make(tmp_path / "wide.mp4", "-vf", "setsar=2/1", "-shortest")
+    crop = {"x": 320, "y": 0, "width": 320, "height": 180}
+    whole, part = _read(
+        path, _call(frames={"fps": 1}), _call(frames={"fps": 1, "crop": crop})
+    )
+    assert _image(whole["frames"][0]).size == (640, 180)
+    right = _image(part["frames"][0])
+    assert right.size == (320, 180)
+    expected = _image(whole["frames"][0]).crop((320, 0, 640, 180))
+    difference = ImageChops.difference(right, expected).convert("L")
+    assert ImageStat.Stat(difference).mean[0] < 8
+
+
+@pytest.mark.parametrize(
+    "size, options",
+    [
+        ("320x180", ("-vf", "setsar=16/1")),
+        ("320x180", ("-vf", "setsar=1/16")),
+        ("2048x180", ("-vf", "setsar=5/1")),
+        ("4096x2320", ()),
+    ],
+)
+def test_a_video_of_extreme_size_or_shape_is_only_heard(tmp_path, size, options):
+    path = _make(tmp_path / "huge.mp4", *options, "-t", "0.5", size=size)
+    response, (request,) = _ask(
+        _user(gpt_video.local_part(path)), [[_message("Heard.")]]
+    )
+    assert response.unseen_video == gpt_video.UNREADABLE
+    assert not response.silent_video
+    assert "input_audio" in str(request) and "tools" not in request
+
+
+def test_a_picture_larger_than_the_file_claims_is_not_decoded(tmp_path):
+    path = _make(tmp_path / "liar.mp4", "-t", "0.5", size="4096x2320")
+    claimed = ffmpeg.VideoInfo(
+        seconds=0.5, width=320, height=180, fps=10, has_audio=True
+    )
+
+    async def main():
+        reader = gpt_video.Reader(
+            {"video-1": gpt_video.Video(path, claimed)}, folder=tmp_path
+        )
+        return (await reader.answer(_call(start_seconds=0, end_seconds=0.5)))["output"]
+
+    assert isinstance(asyncio.run(main()), str)
 
 
 # --- Transcribe ---

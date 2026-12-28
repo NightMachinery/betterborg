@@ -2,6 +2,7 @@
 
 import asyncio
 import os
+import resource
 import shutil
 import stat
 import time
@@ -46,6 +47,13 @@ def test_a_slow_conversion_is_killed(fake_ffmpeg, tmp_path, monkeypatch):
     assert time.monotonic() - start < 10
     with pytest.raises(ProcessLookupError):
         os.kill(int((tmp_path / "pid").read_text()), 0)
+
+
+@pytest.mark.skipif(not hasattr(resource, "prlimit"), reason="needs Linux")
+def test_one_process_cannot_take_all_the_memory(fake_ffmpeg):
+    fake_ffmpeg("sleep 0.3; ulimit -d >&2")
+    result = asyncio.run(ffmpeg.convert("a", "b"))
+    assert int(result.stderr) == ffmpeg.MEMORY_MAX_BYTES // 1024
 
 
 def test_two_run_at_a_time(fake_ffmpeg, tmp_path):

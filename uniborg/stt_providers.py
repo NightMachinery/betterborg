@@ -476,7 +476,12 @@ async def _gpt_parts(attachments, *, sees_video: bool = False) -> list[dict]:
             )
         elif sees_video and attachment.path and mime_type.startswith("video/"):
             info = await ffmpeg.video_info(attachment.path)
-            if info and info.has_audio and info.seconds > gpt_video.SOUND_MAX_SECONDS:
+            seconds = (
+                info.seconds if info else await ffmpeg.duration(attachment.path) or 0
+            )
+            if seconds > gpt_video.SOUND_MAX_SECONDS and (
+                info is None or info.has_audio
+            ):
                 raise GptTranscriptionError(GPT_VIDEO_TOO_LONG)
             parts.append(gpt_video.local_part(attachment.path, look=True))
         elif stt_models.has_sound(attachment):

@@ -175,6 +175,6 @@ def test_a_user_has_one_conversion_at_a_time():
                 *(ffmpeg.convert("a", "b") for _ in range(2)),
             )
 
-    with patch.object(asyncio, "create_subprocess_exec", start):
+    with patch.object(ffmpeg, "_start", start):
         asyncio.run(main())
     assert most == {1: 1, 2: 1, None: 2}

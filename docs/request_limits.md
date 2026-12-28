@@ -38,6 +38,10 @@ The limits of Transcribe and Chat do not apply to the bot's admins.
 - **Key offers** (`/shareKey`): five per user and day.
 - **ffmpeg** (`uniborg/ffmpeg.py`) runs twice at a time per bot and once per user, for
   five minutes at most. Sound is cut after ten hours. It opens local files only.
+  Pictures of more than 4096x2304 pixels are not decoded, and on Linux one process may
+  allocate 700 MB: a decoder keeps up to 16 pictures, so an 8K video took 1.9 GB. GPT
+  gets only the sound of a larger video, and of one whose shown sides exceed 8192 or
+  whose pixels are stretched more than 8 times. Gemini reads videos itself.
 
 ## Addresses that users send
 

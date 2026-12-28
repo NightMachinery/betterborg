@@ -242,14 +242,18 @@ class Reader:
 
     @staticmethod
     def _picture_filters(info: ffmpeg.VideoInfo, options: dict) -> list:
-        """The filters for the crop and the size that the model asked for."""
+        """The filters for the crop and the size that the model asked for.
+
+        The crop is given in shares of the decoded picture, so that this one never
+        has to be scaled to the size it is shown in.
+        """
 
         def whole(source: dict, name: str) -> int:
             return round(_number(source.get(name), f"the {name}"))
 
         x, y, width, height = 0, 0, info.width, info.height
         crop = options.get("crop")
-        filters = [f"scale={width}:{height}", "setsar=1"]
+        filters = []
         if crop:
             x, y = whole(crop, "x"), whole(crop, "y")
             width, height = whole(crop, "width"), whole(crop, "height")
@@ -262,7 +266,9 @@ class Reader:
                 raise _ReadError(
                     f"Choose a crop inside the {info.width}x{info.height} picture."
                 )
-            filters.append(f"crop={width}:{height}:{x}:{y}")
+            across = [f"iw*{each / info.width:.6f}" for each in (width, x)]
+            down = [f"ih*{each / info.height:.6f}" for each in (height, y)]
+            filters.append(f"crop={across[0]}:{down[0]}:{across[1]}:{down[1]}")
         size = options.get("size")
         if size:
             width, height = whole(size, "width"), whole(size, "height")
@@ -272,7 +278,7 @@ class Reader:
             shrink = min(1, FRAME_SIDE / max(width, height))
             width = max(1, round(width * shrink))
             height = max(1, round(height * shrink))
-        return [*filters, f"scale={width}:{height}"]
+        return [*filters, f"scale={width}:{height}", "setsar=1"]
 
     async def _cut_sound(
         self, video: Video, *, start: float, end: float, folder: str
