@@ -1,11 +1,10 @@
-"""What one message can make the speech and papers bots do."""
+"""What one message can make the speech bot do."""
 
 import asyncio
 import importlib.util
 import os
 from pathlib import Path
 import tempfile
-import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -190,50 +189,6 @@ class ReplyChainTests(_PluginTest):
 
         asyncio.run(run())
         self.assertEqual(most, 2)
-
-
-class PapersTests(_PluginTest):
-    PLUGIN = "papersonegai_plugins/papersonegai.py"
-
-    def event(self, text):
-        return SimpleNamespace(
-            message=SimpleNamespace(forward=None),
-            reply_to_msg_id=None,
-            sender=SimpleNamespace(first_name="A", username="a"),
-            sender_id=42,
-            pattern_match=SimpleNamespace(group=lambda index: text),
-            reply=AsyncMock(),
-        )
-
-    def answer(self, event, look_up):
-        with patch.object(self.plugin, "ss_get", look_up), patch.object(
-            self.plugin, "get_user_format", return_value="csv"
-        ), patch("builtins.print"):
-            asyncio.run(self.plugin.papers_handler(event))
-        return [call.args[0] for call in event.reply.await_args_list]
-
-    def test_a_message_gets_a_limited_number_of_lookups(self):
-        look_up = MagicMock(return_value=[SimpleNamespace(success=True, value="v")])
-        lines = "\n\n".join(f"line {i}" for i in range(self.plugin.MAX_LINES + 3))
-        replies = self.answer(self.event(lines), look_up)
-        self.assertEqual(look_up.call_count, self.plugin.MAX_LINES)
-        self.assertEqual(len(replies), self.plugin.MAX_LINES + 1)
-        self.assertIn(f"at most {self.plugin.MAX_LINES} lines", replies[-1])
-
-    def test_blank_lines_are_skipped(self):
-        look_up = MagicMock(return_value=[SimpleNamespace(success=True, value="v")])
-        self.assertEqual(len(self.answer(self.event("one\n\n \ntwo"), look_up)), 2)
-
-    def test_a_slow_lookup_ends_and_the_next_line_goes_on(self):
-        def look_up(*, urls, **options):
-            if urls == ["slow"]:
-                time.sleep(0.3)
-            return [SimpleNamespace(success=True, value=urls[0])]
-
-        with patch.object(self.plugin, "LOOKUP_TIMEOUT", 0.1):
-            replies = self.answer(self.event("slow\nfast"), look_up)
-        self.assertIn("did not answer in time", replies[0])
-        self.assertIn("fast", replies[1])
 
 
 if __name__ == "__main__":

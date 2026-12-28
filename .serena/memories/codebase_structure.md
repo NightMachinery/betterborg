@@ -25,7 +25,6 @@
 - **`stt_plugins/`**: Speech-to-text plugins
 - **`tts_plugins/`**: Text-to-speech plugins  
 - **`image_gen_plugins/`**: Image generation plugins
-- **`papersonegai_plugins/`**: Research/papers integration
 - **`disabled_plugins/`**: Inactive plugins
 - **`disabled/`**: Retired standalone scripts that are not plugins, such as `inline.py`, the deprecated Bot API inline bot (python-telegram-bot 13), which guest mode in `stdplugins/advanced_get.py` replaces
 

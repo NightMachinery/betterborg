@@ -1,6 +1,6 @@
 # Running a bot with little access
 
-The chat, transcription, speech and papers bots need no shell and only a few
+The chat, transcription and speech bots need no shell and only a few
 folders, so a host can run each as a user of its own, with the checkout read-only.
 The shell bot (`stdplugins`) cannot be confined this way: its commands need
 whatever its admins need.
@@ -8,7 +8,7 @@ whatever its admins need.
 ## Starting
 
 ```bash
-python deployment/run_bot.py llm_chat    # or stt, tts, papersonegai
+python deployment/run_bot.py llm_chat    # or stt, tts
 ```
 
 This replaces the bot's environment with the variables it needs, then runs
@@ -63,7 +63,6 @@ Under a service manager:
   - `stt/`: Transcribe. It also reads settings files of older releases from
     `stt_preferences/`.
   - `tts_bot/`, `tts_bot_preferences/`: Speech.
-  - `papersonegai/`: the papers bot, which `run_bot.py` keeps away from the API keys.
 - **Temporary files** in `TMPDIR` or `/tmp`.
 
 The API keys, the configuration, the two media stores and the Vertex cache used to

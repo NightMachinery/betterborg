@@ -29,8 +29,6 @@ The limits of Transcribe and Chat do not apply to the bot's admins.
 
 - **Chat** answers four requests of a user at a time; an export (`/asFile`) counts as
   well. `/stop` frees them.
-- **Papers** looks up 20 lines per message, one message of a user after the other, and
-  waits a minute for each line.
 - **Transcribe** sends one request above 50 MB at a time, whoever asks.
 - **Speech** reads two messages of a user at a time, and 30 messages up a reply chain.
 - **Key offers** (`/shareKey`): five per user and day.

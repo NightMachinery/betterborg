@@ -3,6 +3,7 @@
 import importlib.util
 import os
 from pathlib import Path
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -43,19 +44,18 @@ def test_a_bot_gets_its_own_session_and_folder_and_no_other_secret(name):
     assert ("NIGHTDIR" in env) is (name == "llm_chat")
 
 
-def test_a_given_run_folder_is_kept_and_papersonegai_sees_no_api_keys():
-    env = run_bot.bot_env("papersonegai", {**SHELL, "borg_run_dir": "/srv/run"})
+def test_a_given_run_folder_is_kept():
+    env = run_bot.bot_env("tts", {**SHELL, "borg_run_dir": "/srv/run"})
     assert env["borg_run_dir"] == "/srv/run"
-    assert env["borg_llm_db_path"] == "/srv/run/llm_api_keys.db"
-    assert "borg_llm_db_path" not in run_bot.bot_env("tts", SHELL)
 
 
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs ffmpeg")
 def test_a_check_tells_what_works_and_what_does_not(tmp_path):
     """On a host with no state yet, only the login and the folders are missing."""
 
     def check():
         return subprocess.run(
-            [sys.executable, str(_PATH), "papersonegai", "--check"],
+            [sys.executable, str(_PATH), "tts", "--check"],
             env={**os.environ, "HOME": str(tmp_path), "borg_run_dir": str(run)},
             capture_output=True,
             text=True,
@@ -66,10 +66,12 @@ def test_a_check_tells_what_works_and_what_does_not(tmp_path):
     first = check()
     assert first.returncode == 1
     failed = [line for line in first.stdout.splitlines() if line.startswith("FAIL")]
-    assert [line.split(":")[0].split()[1] for line in failed] == ["session", "folder"]
+    missing = [line.split(":")[0].split()[1] for line in failed]
+    assert missing[0] == "session" and set(missing[1:]) == {"folder"}
 
-    (tmp_path / ".borg/papersonegai").mkdir(parents=True)
-    with sqlite3.connect(run / "session_papersonegai.session") as connection:
+    for folder in run_bot.BOTS["tts"].writes:
+        (tmp_path / ".borg" / folder).mkdir(parents=True, exist_ok=True)
+    with sqlite3.connect(run / "session_tts.session") as connection:
         connection.execute("CREATE TABLE sessions (dc_id)")
         connection.execute("INSERT INTO sessions VALUES (1)")
     second = check()

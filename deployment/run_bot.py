@@ -12,7 +12,7 @@ It imports only the standard library.
 """
 
 import argparse
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 import os
 from pathlib import Path
 import sys
@@ -51,8 +51,6 @@ class Bot:
     plugins: str
     #: Variables passed on besides COMMON and the settings.
     passed: tuple = ()
-    #: Defaults; `{run_dir}` is the bot's run folder.
-    defaults: Mapping[str, str] = field(default_factory=dict)
     #: Folders under `~/.borg` that it writes, besides its run folder.
     writes: tuple = ()
     #: What it only reads, apart from the code; it does without one that is missing.
@@ -117,13 +115,6 @@ BOTS = {
         writes=("llm_api_keys", "tts_bot", "tts_bot_preferences"),
         media=True,
     ),
-    "papersonegai": Bot(
-        "session_papersonegai",
-        "papersonegai_plugins",
-        #: It uses no API keys, so it gets an empty database, not everybody's.
-        defaults={"borg_llm_db_path": "{run_dir}/llm_api_keys.db"},
-        writes=("papersonegai",),
-    ),
 }
 
 
@@ -142,8 +133,6 @@ def bot_env(name: str, environ: Mapping[str, str]) -> dict:
         Path(env.get("borg_run_dir") or f"{DEFAULT_RUN_ROOT}/{name}").expanduser()
     )
     env["borg_run_dir"] = run_dir
-    for key, value in bot.defaults.items():
-        env.setdefault(key, value.format(run_dir=run_dir))
     return env
 
 

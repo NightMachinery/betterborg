@@ -39,7 +39,6 @@ def test_only_a_bots_own_message_is_left_out(out, bot, seen):
         "llm_chat_plugins/llm_chat.py",
         "stt_plugins/stt.py",
         "tts_plugins/tts_bot.py",
-        "papersonegai_plugins/papersonegai.py",
     ],
 )
 def test_the_public_bots_register_no_plain_message_handler(source):
