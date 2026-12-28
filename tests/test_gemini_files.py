@@ -102,6 +102,25 @@ def test_a_cancelled_request_deletes_its_files(tmp_path):
     assert files.stored == {}
 
 
+def _refused():
+    return errors.ClientError(403, {"error": {"message": "refused"}})
+
+
+def test_a_refused_deletion_is_logged_only_for_a_file_that_was_uploaded(
+    tmp_path, caplog
+):
+    files = _Files(fail_delete=[_refused()])
+    _run(tmp_path, files)
+    (entry,) = caplog.records
+    assert "refused to delete" in entry.getMessage()
+    assert "files/" not in entry.getMessage()
+
+    caplog.clear()
+    with pytest.raises(gemini_files.UploadError):
+        _run(tmp_path, _Files(fail_upload=1))
+    assert not [each for each in caplog.records if "delete" in each.getMessage()]
+
+
 def test_types_get_the_names_google_uses():
     assert gemini_files.file_type("video/x-m4v") in gemini_files.VIDEO_TYPES
     assert gemini_files.file_type("video/x-matroska") not in gemini_files.VIDEO_TYPES

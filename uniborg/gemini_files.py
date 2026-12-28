@@ -81,7 +81,8 @@ async def _until_ready(client, name: str, *, sleep, clock) -> object:
             raise UploadError(f"unknown file state {state!r}")
 
 
-async def _delete(client, names: Iterable[str], *, sleep) -> None:
+async def _delete(client, names: Iterable[str], *, finished, sleep) -> None:
+    """Deletes the files NAMES; FINISHED holds those that Google has taken."""
     from google.genai import errors
 
     async def delete(name: str) -> None:
@@ -93,7 +94,13 @@ async def _delete(client, names: Iterable[str], *, sleep) -> None:
                 return
             except Exception as exc:
                 if isinstance(exc, errors.ClientError) and exc.code in (403, 404):
-                    return  # Its upload never finished, or it is gone.
+                    #: Google answers 403 for a file that does not exist too.
+                    if exc.code == 403 and name in finished:
+                        logger.warning(
+                            "Google refused to delete an uploaded file (403); if it"
+                            " is still there, Google deletes it after 48 hours"
+                        )
+                    return
                 if attempt == DELETE_ATTEMPTS:
                     logger.warning(
                         "An uploaded file was not deleted (%s); Google deletes it"
@@ -122,7 +129,7 @@ async def uploaded(
     `UploadError` when a file cannot be uploaded or read.
     """
     clock = clock or asyncio.get_running_loop().time
-    names = []
+    names, finished = [], set()
     try:
         try:
             for file in files:
@@ -135,6 +142,7 @@ async def uploaded(
                     await client.aio.files.upload(
                         file=source, config={"name": name, "mime_type": file.mime_type}
                     )
+                finished.add(name)
             ready = [
                 await _until_ready(client, name, sleep=sleep, clock=clock)
                 for name in names
@@ -151,5 +159,7 @@ async def uploaded(
     finally:
         #: A cancelled request must not leave its files behind.
         await asyncio.shield(
-            asyncio.ensure_future(_delete(client, names, sleep=asyncio.sleep))
+            asyncio.ensure_future(
+                _delete(client, names, finished=finished, sleep=asyncio.sleep)
+            )
         )
