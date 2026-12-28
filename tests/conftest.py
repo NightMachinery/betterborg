@@ -17,6 +17,8 @@ os.environ["borg_llm_db_path"] = os.path.join(_store_dir, "llm_api_keys.db")
 #: `uniborg.util` has no admin of its own.
 os.environ.pop("borg_admins_file", None)
 os.environ["borg_admins"] = "1001"
+#: No chat of the user's own settings; the file does not exist.
+os.environ["borg_chats_file"] = os.path.join(_store_dir, "chats")
 #: uniborg.timetracker_util opens its database there when imported.
 os.environ["timetracker_dir"] = os.path.join(_store_dir, "timetracker")
 

@@ -70,8 +70,7 @@ WHITESPACE = re.compile(r"^\s*$")
 dl_base = os.getcwd() + "/dls/"
 ##
 # @todoc A throwaway group/channel for storing files. (I use TMPC.)
-tmp_chat = int(z('ecn "${{borg_tmpc:--1001215308649}}"').outrs)
-# -1001496131468 (old TMPC)
+tmp_chat = int(os.environ["borg_tmpc"])
 ##
 lock_inline = RLock()
 ##
@@ -87,13 +86,10 @@ def help_command(update, context):
     update.message.reply_text("Help!")
 
 
-admins = [
-    195391705,
-]
+admins = []
 if z('test -n "$borg_admins"'):
     admins = admins + list(z("arr0 ${{(s.,.)borg_admins}}").iter0())
-graylist = [467602588, 92863048, 90821188, 915098299, 665261327, 91294899, 1111288832]
-graylist = admins + graylist
+graylist = list(admins)
 
 
 def isAdmin(update, admins=admins):
@@ -313,7 +309,7 @@ def get_results(command: str, json_mode: bool = True):
                             )
                         )
                     elif tlg_video:
-                        # test @your_bot ec '[{"tlg_title":"f","tlg_video":"https://files.lilf.ir/tmp/Tokyo%20Ghoul%20AMV%20-%20Run-rVed44_uz8s.mp4"}]' fin
+                        # test @your_bot ec '[{"tlg_title":"f","tlg_video":"https://example.com/video.mp4"}]' fin
                         print(f"tlg_video found: {tlg_title}: {tlg_video}")
                         results.append(
                             InlineQueryResultVideo(

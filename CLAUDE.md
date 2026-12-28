@@ -112,6 +112,7 @@ async def handler(event):
 - `borgp`: SOCKS5 proxy port
 - `borg_brish_count`: Number of brish instances
 - `borg_admins_file`: File with the user ids of the admins, one per line; `borg_admins` takes ids with commas between them. There is no default admin, and the shell bot needs one to start
+- `borg_chats_file`: File with the chats of the time tracker and the book converter (default: `~/.config/borg/chats`), such as `timetracker: CHAT_ID`; see `uniborg/chat_settings.py`. A feature without a chat is off. Ids of chats and people never go into this repository
 - `borg_run_dir`: Folder for the session file, `data/` and `dls/` (default: the working folder); see `docs/bot_isolation.md`
 
 ### Plugin Loading and Hot Reload

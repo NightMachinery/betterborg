@@ -8,7 +8,7 @@ Add to cron:
 
 ** copy to local
 #+begin_src zsh :eval never
-rsp-safe "${lilf_user}@${lilf_ip}:.borg/llm_api_keys.db*" ~/.borg/
+rsp-safe "${server_user}@${server_ip}:.borg/llm_api_keys.db*" ~/.borg/
 #+end_src
 
 * Run as a userbot

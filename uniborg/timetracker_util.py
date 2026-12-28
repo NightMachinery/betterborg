@@ -10,6 +10,8 @@ import re
 from collections import OrderedDict
 from pynight.common_iterable import to_iterable
 
+from uniborg import chat_settings
+
 
 try:
     logger = logger or logging.getLogger(__name__)
@@ -21,7 +23,8 @@ import asyncio
 lock_tt = asyncio.Lock()
 msg2act = dict()
 ##
-timetracker_chat = -1001179162919
+#: The one chat the time tracker works in; None turns it off.
+timetracker_chat = chat_settings.chat_id("timetracker")
 
 DAY_START = 5
 activity_child_separator = (

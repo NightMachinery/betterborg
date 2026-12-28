@@ -699,7 +699,7 @@ def chooseAct(fuzzyChoice: str):
 
 
 ##
-# @todo migrate patterns to a grammar: /Users/evar/Base/_Code/uni/stochastic/lark_playground/lp1.py
+# @todo migrate patterns to a grammar
 del_pat = re.compile(r"^\.\.?del\s*(\d*\.?\d*)$")
 rename_pat = re.compile(r"^\.\.?re(?:name)?\s+(.+)$")
 tz_pat = re.compile(r"^\.tz(?:\s+(?P<zone>\S+))?$")
@@ -718,11 +718,14 @@ habit_pat = re.compile(
 )
 
 
-# incoming=True causes us to miss stuff that tsend sends by 'ourselves'.
-@borg.on(events.NewMessage(chats=[timetracker_chat], forwards=False))
 async def process(event):
     m0 = event.message
     return await process_msg(m0)
+
+
+if timetracker_chat is not None:
+    # incoming=True causes us to miss stuff that tsend sends by 'ourselves'.
+    borg.on(events.NewMessage(chats=[timetracker_chat], forwards=False))(process)
 
 
 async def reload_tt_prepare():

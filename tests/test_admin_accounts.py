@@ -122,7 +122,7 @@ class BotTests(_Accounts):
         for user_id, expected in ((OWNERS[0], True), (OWNERS[1], True)) + (
             (STRANGER, False),
             (JULIA, False),
-            (-1001353500128, False),
+            (-1000000000777, False),
         ):
             with self.subTest(user_id):
                 press = SimpleNamespace(sender_id=user_id, sender=None)

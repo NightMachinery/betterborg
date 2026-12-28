@@ -7,8 +7,6 @@ Send media and get their transcriptions!
 You need to provide your own Gemini API key by sending a message with this format: `/setGeminiKey YOUR_KEY`.
 
 You can get a free Gemini API key by going to: https://aistudio.google.com/app/apikey
-
-Dev: @Arstar
 #+END_SRC
 
 * G25

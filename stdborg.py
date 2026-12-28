@@ -135,6 +135,9 @@ async def tt_mark(mark: TTMark, request: Request):
         return text_req(err)
 
     tt = borg._plugins["timetracker"]
+    if tt.timetracker_chat is None:
+        return text_req(err)
+
     m0 = await borg.send_message(tt.timetracker_chat, command)
     received_at = getattr(mark, "received_at", None)
     if received_at:

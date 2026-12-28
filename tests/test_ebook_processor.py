@@ -9,11 +9,12 @@ from unittest.mock import AsyncMock, patch
 from brish import Brish
 import pytest
 
-from uniborg import shell_stream, util
+from uniborg import chat_settings, shell_stream, util
 
 from test_advanced_get_guest import _FakeBorg
 
 PATH = Path(__file__).resolve().parents[1] / "stdplugins/ebook_processor.py"
+BOOKS = -1004
 
 
 @pytest.fixture(scope="module")
@@ -21,14 +22,16 @@ def plugin():
     spec = importlib.util.spec_from_file_location("_test_ebooks", PATH)
     module = importlib.util.module_from_spec(spec)
     module.borg = _FakeBorg()
-    with patch.object(util, "borg", module.borg):
+    with patch.object(util, "borg", module.borg), patch.object(
+        chat_settings, "chat_ids", {"books": (BOOKS,)}.get
+    ):
         spec.loader.exec_module(module)
     return module
 
 
 def _event(plugin, *, post, broadcast=True, chat_id=None, **fields):
     return SimpleNamespace(
-        chat_id=chat_id or plugin.AUTO_PROCESS_MODE["Books"],
+        chat_id=chat_id or BOOKS,
         is_channel=True,
         is_group=not broadcast,
         message=SimpleNamespace(post=post),

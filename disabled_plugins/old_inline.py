@@ -38,11 +38,9 @@ async def handler(event):
             file_add = f.absolute()
             base_name = str(os.path.basename(file_add))
             ext = f.suffix
-            # https://files.lilf.ir/Alice_Puzzle_Land.pdf
             # rfiles.append(builder.document(file_add, type='document', title="boo"))
             # embed()
             # if ext == '.mp3' or ext == '.m4a' or ext == '.m4b':
-            # file_add = 'http://82.102.11.148:8080//tmp/Pharrell%20Williams%20-%20Despicable%20Me.c.c.mp3'
             # rfiles.append(builder.document(file_add, type='audio'))
             # rfiles.append(builder.document(file_add, type='document', text='hi 8')) #, title=base_name, description='test 36'))
 

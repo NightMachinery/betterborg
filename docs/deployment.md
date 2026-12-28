@@ -6,7 +6,7 @@ procedure referenced there, checking the complete pending diff to identify
 affected bots.
 
 **When the pending diff changes `requirements.txt`**, install it into the
-launcher's Python environment (on eva, `~/micromamba/envs/p314`) after the
+launcher's Python environment (the one whose python its command line names) after the
 pull and before starting any bot: `<that env's python> -m pip install -r
 requirements.txt`. The bots import their dependencies at startup, so starting
 them first fails with `ModuleNotFoundError`. `codexsub` is such a dependency.

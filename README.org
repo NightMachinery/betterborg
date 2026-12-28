@@ -306,6 +306,15 @@ the file that =borg_admins_file= names (one id per line), and those in
 the shell bot does not start. A channel post, a message by the bot itself or via a bot, and membership
 of a chat give no rights. The same rule holds for every bot.
 
+** which chats the time tracker and the book converter use
+They work only in the chats that the file =borg_chats_file= names (default:
+=~/.config/borg/chats=), one feature per line. Keep it readable for the bot's user
+only. A feature without a line is off, and the log says so once.
+#+begin_example
+timetracker: -1000000000001
+books: -1000000000002, -1000000000003
+#+end_example
+
 ** formulas and file search
 =.tex FORMULA= (=stdplugins/tex2png.py=) answers with the formula as an image;
 LaTeX runs without shell escape. =..ptv WORDS= (=stdplugins/ptv.py=) searches the

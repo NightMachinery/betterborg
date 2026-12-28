@@ -8,7 +8,7 @@ from functools import partial
 from pathlib import Path
 
 from telethon import events
-from uniborg import request_limits, shell_stream, util
+from uniborg import chat_settings, request_limits, shell_stream, util
 from brish import zs
 
 # --- New: For handling grouped messages ---
@@ -36,10 +36,8 @@ EBOOK_COVER_EXTENSIONS = {
 
 # AUTO_PROCESS_MODE configuration
 # "PV": only processes books sent in private chats
-# dict: a mapping of chat names to chat IDs - only process books sent in those chat IDs
-AUTO_PROCESS_MODE = {
-    "Books": -1001304139500,
-}
+# tuple: the ids of the chats whose books are processed, from the private settings
+AUTO_PROCESS_MODE = chat_settings.chat_ids("books")
 
 
 MAX_BYTES = 300 * request_limits.MB
@@ -80,8 +78,8 @@ async def should_auto_process(event):
 
         return event.is_private
 
-    elif isinstance(AUTO_PROCESS_MODE, dict):
-        if event.chat_id not in AUTO_PROCESS_MODE.values():
+    elif isinstance(AUTO_PROCESS_MODE, tuple):
+        if event.chat_id not in AUTO_PROCESS_MODE:
             return False
         if event.is_channel and not event.is_group and event.message.post:
             return True
