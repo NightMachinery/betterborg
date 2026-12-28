@@ -20,6 +20,7 @@ import llm
 from telethon import errors, types
 from telethon._updates import EntityCache
 
+from stt_fakes import MemoryStore
 from uniborg import guest_util, stt_models, tg_compat
 
 
@@ -311,11 +312,8 @@ class ModelChoiceTests(unittest.TestCase):
 
     def test_a_saved_choice_survives_and_one_no_longer_offered_is_auto(self):
         saved = {}
-        storage = SimpleNamespace(
-            get=lambda user_id: saved.get(user_id, {}),
-            set=lambda user_id, data: saved.__setitem__(user_id, dict(data)) or True,
-        )
-        with patch.object(stt, "_prefs_storage", storage):
+        preferences = stt.stt_preferences.SttPreferences(store=MemoryStore(saved))
+        with patch.object(stt, "PREFERENCES", preferences):
             self.assertEqual(stt.get_model_choice(7), stt_models.AUTO)
             stt.set_model_choice(7, "gemini/gemini-3.5-transcribe")
             self.assertEqual(stt.get_model_choice(7), "gemini/gemini-3.5-transcribe")

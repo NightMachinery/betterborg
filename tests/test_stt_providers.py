@@ -11,7 +11,9 @@ from unittest.mock import AsyncMock, patch
 
 import httpx
 
+from stt_fakes import MemoryStore
 from uniborg import gemini_providers, stt_models, stt_providers, tg_compat
+from uniborg import stt_preferences
 
 
 class _Loop:
@@ -46,12 +48,9 @@ class ProviderWorkflowTests(unittest.IsolatedAsyncioTestCase):
             "gemini": "synthetic-gemini-key-000000",
             "vertex": "synthetic-vertex-key-000000",
         }
-        storage = SimpleNamespace(
-            get=lambda uid: dict(self.saved.get(uid, {})),
-            set=lambda uid, data: self.saved.__setitem__(uid, dict(data)) or True,
-        )
+        preferences = stt_preferences.SttPreferences(store=MemoryStore(self.saved))
         patches = (
-            patch.object(stt, "_prefs_storage", storage),
+            patch.object(stt, "PREFERENCES", preferences),
             patch.object(
                 stt,
                 "get_effective_gemini_api_key",
@@ -350,21 +349,16 @@ class ProviderWorkflowTests(unittest.IsolatedAsyncioTestCase):
     async def test_preference_write_failure_never_claims_provider_switched(self):
         event = self.event()
         await stt._start_key_setup(event, "vertex", switch=True)
-        # UserStorage returns None on an unexpected write failure, False on timeout.
-        for failed in (None, False):
-            with (
-                self.subTest(result=failed),
-                patch.object(stt._prefs_storage, "set", return_value=failed),
-            ):
-                await stt._start_key_setup(event, "vertex", switch=True)
-                await stt._submit_provider_key(
-                    event, "vertex", "synthetic-new-vertex-key-0000"
-                )
-                message = self.info.await_args.args[1]
-                self.assertIn("key was saved", message)
-                self.assertIn("settings could not be saved", message)
-                self.assertNotIn("Now using", message)
-                self.assertEqual(stt.get_provider_choice(7), "gemini")
+        failure = stt_preferences.PreferencesError(stt_preferences.SAVE_FAILED)
+        with patch.object(stt.PREFERENCES.store, "update", side_effect=failure):
+            await stt._submit_provider_key(
+                event, "vertex", "synthetic-new-vertex-key-0000"
+            )
+        message = self.info.await_args.args[1]
+        self.assertIn("key was saved", message)
+        self.assertIn("settings could not be saved", message)
+        self.assertNotIn("Now using", message)
+        self.assertEqual(stt.get_provider_choice(7), "gemini")
 
     async def test_proxy_restriction_does_not_save_or_switch_or_validate(self):
         event = self.event()

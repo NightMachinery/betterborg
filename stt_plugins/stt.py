@@ -11,11 +11,11 @@ from uniborg import tg_raw
 from uniborg import callback_util
 from uniborg import bot_util
 from uniborg import prompts, stt_models
-from uniborg import antigravity, antigravity_telegram, stt_providers
+from uniborg import antigravity, antigravity_telegram
+from uniborg import stt_preferences, stt_providers
 from uniborg import chatgpt_plan, codex_aliases, key_sharing, key_usage, llm_chat_config
 from uniborg import openai_providers
 from uniborg import ffmpeg, request_limits
-from uniborg.storage import UserStorage
 from uniborg.constants import (
     GPT_ASTRA,
     GEMINI_FLASH_LATEST,
@@ -297,9 +297,11 @@ OPENAI_QUOTA = openai_providers.QuotaMemory(get_redis=redis_util.get_redis)
 
 
 async def _codex_access(event) -> bool:
-    """Whether EVENT's sender may use Codex, as the chat bot decides it."""
+    """Whether EVENT's sender may use Codex here, as `/codexUsers` decides it."""
     try:
-        return await llm_chat_config.can_use_codex(event, llm_chat_config.load_config())
+        return await llm_chat_config.can_use_codex_stt(
+            event, llm_chat_config.load_config()
+        )
     except Exception:
         logger.exception("STT: could not check Codex access")
         return False
@@ -724,94 +726,57 @@ class SttModelLoadError(Exception):
 # --- Model choice ---
 #: Each user's choice from /model: a model id, or `stt_models.AUTO`.
 
-STT_PREFS_PURPOSE = "stt_preferences"
-_prefs_storage = None
+PREFERENCES = stt_preferences.SttPreferences()
 
 
-def _prefs() -> UserStorage:
-    #: Made on first use, so importing the plugin creates no directory.
-    global _prefs_storage
-    if _prefs_storage is None:
-        _prefs_storage = UserStorage(purpose=STT_PREFS_PURPOSE)
-    return _prefs_storage
+def _save_preference(save, user_id: int, value: str) -> None:
+    try:
+        save(user_id, value)
+    except stt_preferences.PreferencesError as exc:
+        raise SttRequestError(str(exc)) from exc
 
 
 def get_model_choice(user_id: int) -> str:
     """USER_ID's model, or Auto when they chose none or one no longer offered."""
-    data = _prefs().get(user_id) or {}
-    provider = get_provider_choice(user_id)
-    choice = (data.get("provider_models") or {}).get(provider)
-    if choice is None and provider == stt_providers.GEMINI:
-        choice = data.get("model")
-    return stt_providers.normalize_model(provider, choice)
+    return PREFERENCES.model(user_id)
 
 
 def set_model_choice(user_id: int, choice: str) -> None:
-    data = _prefs().get(user_id) or {}
-    provider = get_provider_choice(user_id)
-    choice = stt_providers.normalize_model(provider, choice)
-    models = dict(data.get("provider_models") or {})
-    models[provider] = choice
-    data["provider_models"] = models
-    if provider == stt_providers.GEMINI:
-        data["model"] = choice
-    _save_preferences(user_id, data)
+    _save_preference(PREFERENCES.set_model, user_id, choice)
 
 
 def get_provider_choice(user_id: int) -> str:
-    return stt_providers.normalize_provider(
-        (_prefs().get(user_id) or {}).get("provider")
-    )
-
-
-def _save_preferences(user_id: int, data: dict) -> None:
-    if _prefs().set(user_id, data) is not True:
-        raise SttRequestError("Your settings could not be saved. Please try again.")
+    return PREFERENCES.provider(user_id)
 
 
 def set_provider_choice(user_id: int, provider: str) -> None:
-    if provider not in stt_providers.PROVIDERS:
-        raise ValueError("Unknown STT provider")
-    data = _prefs().get(user_id) or {}
-    data["provider"] = provider
-    _save_preferences(user_id, data)
+    _save_preference(PREFERENCES.set_provider, user_id, provider)
 
 
 def get_openai_backend(user_id: int) -> str:
     """USER_ID's `/openaiProvider` choice, chat's default when unset."""
-    choice = (_prefs().get(user_id) or {}).get("openai_provider")
-    return (
-        choice
-        if choice in stt_providers.OPENAI_BACKEND_CHOICES
-        else openai_providers.DEFAULT
-    )
+    return PREFERENCES.openai_backend(user_id)
 
 
 def openai_backend_chosen(user_id: int) -> bool:
-    return (_prefs().get(user_id) or {}).get(
-        "openai_provider"
-    ) in stt_providers.OPENAI_BACKEND_CHOICES
+    return PREFERENCES.openai_backend_chosen(user_id)
 
 
 def set_openai_backend(user_id: int, backend: str) -> None:
-    if backend not in stt_providers.OPENAI_BACKEND_CHOICES:
-        raise ValueError("Unknown OpenAI backend")
-    data = _prefs().get(user_id) or {}
-    data["openai_provider"] = backend
-    _save_preferences(user_id, data)
+    _save_preference(PREFERENCES.set_openai_backend, user_id, backend)
 
 
 def get_visuals_mode(user_id: int) -> str:
-    choice = (_prefs().get(user_id) or {}).get("visuals")
+    choice = PREFERENCES.data(user_id).get("visuals")
     return choice if choice in VISUALS_MODES else VISUALS_DEFAULT
 
 
 def set_visuals_mode(user_id: int, mode: str) -> None:
     if mode not in VISUALS_MODES:
         raise ValueError(f"Unknown visuals mode: {mode!r}")
-    data = _prefs().get(user_id) or {}
-    data["visuals"] = mode
-    _save_preferences(user_id, data)
+    _save_preference(
+        lambda uid, value: PREFERENCES.set(uid, visuals=value), user_id, mode
+    )
 
 
 @dataclass
@@ -2549,8 +2514,15 @@ async def register_guest_mode():
     )
 
 
+async def import_older_preferences():
+    copied = stt_preferences.import_files()
+    if copied:
+        logger.info("STT: copied the settings files of %d users", copied)
+
+
 # --- Initialization ---
 antigravity_login.register(borg)
+borg.loop.create_task(import_older_preferences())
 # Schedule the command menu setup to run on the bot's event loop upon loading.
 borg.loop.create_task(bot_util.register_bot_commands(borg, BOT_COMMANDS))
 borg.loop.create_task(register_guest_mode())

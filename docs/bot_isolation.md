@@ -53,13 +53,15 @@ Under a service manager:
   and start it; two processes on one session break the login.
 - **State under `~/.borg`**, in one folder per purpose, since SQLite and atomic
   writes need the whole folder:
-  - `llm_api_keys/`: users' API keys. Chat, Transcribe and Speech.
+  - `llm_api_keys/`: users' API keys, and their Transcribe settings, which admins
+    change in Chat. Chat, Transcribe and Speech.
   - `llm_chat_config/`: who may use what. Written by Chat, read by Transcribe.
   - `llm_chat_media/`: files of guest messages, and lesson speech. Chat.
   - `vertex_latest_models/`, `codex-pool/`, `chatgpt-plan/`, `antigravity/`: Chat and
     Transcribe.
   - `llm_chat/`, `llm_chat_chats/`, `llm_chat_topics/`, `lesson-notes/`: Chat.
-  - `stt/`, `stt_preferences/`: Transcribe.
+  - `stt/`: Transcribe. It also reads settings files of older releases from
+    `stt_preferences/`.
   - `tts_bot/`, `tts_bot_preferences/`: Speech.
   - `papersonegai/`: the papers bot, which `run_bot.py` keeps away from the API keys.
 - **Temporary files** in `TMPDIR` or `/tmp`.
