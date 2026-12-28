@@ -164,7 +164,8 @@ def chat_history_key(chat_id: int) -> str:
 
 
 def message_lookup_key(message_id: int) -> str:
-    """Redis key for message to chat ID lookup."""
+    """Redis key for the chat of a message of the ids that all private chats and
+    small groups of an account share (supergroups and channels have their own)."""
     return f"borg:history:lookup:{message_id}"
 
 

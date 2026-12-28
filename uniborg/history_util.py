@@ -25,6 +25,7 @@ from telethon.tl.types import (
 )
 from telethon import TelegramClient
 import telethon.utils
+from telethon import utils as tl_utils
 from typing import List, Deque, DefaultDict, Dict, Optional
 from dataclasses import dataclass, replace
 
@@ -531,6 +532,12 @@ async def _write_history_items_redis(chat_id: int, items: List[HistoryItem]) -> 
         return False
 
 
+def _own_message_ids_p(chat_id: int) -> bool:
+    """Whether CHAT_ID (marked) is a supergroup or channel, which numbers its own
+    messages. Telegram names it when one is deleted, unlike other chats."""
+    return tl_utils.resolve_id(chat_id)[1] is PeerChannel
+
+
 async def _upsert_history_item_redis(chat_id: int, new_item: HistoryItem) -> bool:
     items = [
         item
@@ -540,11 +547,12 @@ async def _upsert_history_item_redis(chat_id: int, new_item: HistoryItem) -> boo
     items.append(new_item)
     if not await _write_history_items_redis(chat_id, items):
         return False
-    await redis_util.set_with_expiry(
-        redis_util.message_lookup_key(new_item.message_id),
-        str(chat_id),
-        expire_seconds=redis_util.get_very_long_expire_duration(),
-    )
+    if not _own_message_ids_p(chat_id):
+        await redis_util.set_with_expiry(
+            redis_util.message_lookup_key(new_item.message_id),
+            str(chat_id),
+            expire_seconds=redis_util.get_very_long_expire_duration(),
+        )
     return True
 
 
@@ -558,6 +566,8 @@ def _upsert_history_item_memory(chat_id: int, new_item: HistoryItem):
     updated = EvictionTrackingDeque(maxlen=HISTORY_LIMIT)
     for item in _trim_history_items(items):
         updated.append(item)
+        if _own_message_ids_p(chat_id):
+            continue
         _message_id_to_chat_id_map[item.message_id] = chat_id
     _history_cache[chat_id] = updated
 
@@ -1239,12 +1249,16 @@ async def initialize_history_handler():
         if not event.deleted_ids:
             return
 
+        if event.chat_id is not None:
+            await mark_as_deleted(event.chat_id, list(event.deleted_ids))
+            return
+
         # Group deleted IDs by the chat they belong to.
         deletions_by_chat: DefaultDict[int, List[int]] = defaultdict(list)
         for msg_id in event.deleted_ids:
             # Look up chat_id (Redis first, then memory fallback)
             chat_id = await _lookup_chat_id_for_deleted_message(msg_id)
-            if chat_id:
+            if chat_id and not _own_message_ids_p(chat_id):
                 deletions_by_chat[chat_id].append(msg_id)
 
         # Process the deletions for each affected chat.

@@ -17,6 +17,7 @@ import json
 import unittest
 from unittest.mock import AsyncMock, patch
 
+from telethon import events, utils
 from telethon.tl.types import (
     InputReplyToMessage,
     Message,
@@ -161,6 +162,55 @@ class _MemoryBackendCase(unittest.TestCase):
             item.message_id: item
             for item in history_util._get_history_items_memory(USER_ID)
         }
+
+
+class DeletionTests(_MemoryBackendCase):
+    """A supergroup numbers its own messages, and the rest share one count."""
+
+    def setUp(self):
+        super().setUp()
+        self.handlers = {}
+
+        class Client:
+            is_bot = AsyncMock(return_value=True)
+            send_message = send_file = AsyncMock()
+
+            def on(client, event):
+                return lambda handler: self.handlers.setdefault(
+                    handler.__name__, handler
+                )
+
+        for name in ("original_send_message", "original_send_file"):
+            patcher = patch.object(history_util, name, None)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        patcher = patch.object(history_util, "borg", Client(), create=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        _run(history_util.initialize_history_handler())
+        self.record(_outside_topics(5), _in_forum(5))
+
+    def delete(self, *ids, peer=None):
+        event = events.MessageDeleted.Event(list(ids), peer)
+        _run(self.handlers["message_deleted_recorder"](event))
+
+    def deleted(self):
+        return [
+            [
+                i.message_id
+                for i in history_util._get_history_items_memory(c)
+                if i.deleted
+            ]
+            for c in (USER_ID, utils.get_peer_id(PeerChannel(CHANNEL_ID)))
+        ]
+
+    def test_a_deletion_in_a_supergroup_stays_there(self):
+        self.delete(5, peer=PeerChannel(CHANNEL_ID))
+        self.assertEqual(self.deleted(), [[], [5]])
+
+    def test_a_deletion_without_a_chat_is_not_one_in_a_supergroup(self):
+        self.delete(5)
+        self.assertEqual(self.deleted(), [[5], []])
 
 
 class PrivateMessageTopicIdTests(unittest.TestCase):
