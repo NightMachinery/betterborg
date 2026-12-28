@@ -172,6 +172,43 @@ class UpdateTests(unittest.TestCase):
         )
         self.assertIn("codex_users", self.path.read_text())
 
+    def test_transcribe_follows_the_codex_grant_until_it_is_set(self):
+        def allowed(config):
+            return asyncio.run(llm_chat_config.can_use_codex_stt(Event(7), config))
+
+        with mock.patch("uniborg.util.isAdmin", mock.AsyncMock(return_value=False)):
+            self.assertFalse(allowed(llm_chat_config.load_config()))
+            config = llm_chat_config.update_user_access(7, "codex_enabled", True)
+            self.assertIsNone(config.codex_users[0].stt_enabled)
+            self.assertTrue(allowed(config))
+            config = llm_chat_config.update_user_access(7, "stt_enabled", False)
+            self.assertFalse(allowed(config))
+            self.assertTrue(asyncio.run(llm_chat_config.can_use_codex(Event(7), config)))
+            llm_chat_config.update_user_access(7, "stt_enabled", True)
+            config = llm_chat_config.update_user_access(7, "codex_enabled", False)
+            self.assertTrue(allowed(config))
+            self.assertFalse(
+                asyncio.run(llm_chat_config.can_use_codex(Event(7), config))
+            )
+        text = self.path.read_text()
+        self.assertEqual(text.count("stt_enabled"), 1)
+        self.assertIn("// retained name", text)
+
+    def test_transcribe_of_a_legacy_user_can_be_set(self):
+        self.path.write_text(
+            "{codex_allowed_users:[8],codex_imagegen_allowed_users:[]}"
+        )
+        config = llm_chat_config.update_user_access(8, "stt_enabled", False)
+        self.assertEqual(
+            config.codex_users, (llm_chat_config.CodexUser(8, None, True, False, False),)
+        )
+
+    def test_transcribe_flag_must_be_a_boolean(self):
+        with self.assertRaises(ValueError):
+            llm_chat_config.parse_config(
+                BASE.replace("id: 7,", "id: 7, stt_enabled: 'yes',")
+            )
+
     def test_idempotent_update_does_not_replace_file(self):
         inode = self.path.stat().st_ino
         result = llm_chat_config.update_user_access(7, "codex_enabled", False)

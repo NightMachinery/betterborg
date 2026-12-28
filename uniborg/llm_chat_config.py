@@ -38,6 +38,10 @@ DEFAULT_CONFIG_TEXT = """// Betterborg llm_chat access policy.
 
 PolicyEntry = Union[int, str]
 
+STT_CAPABILITY = "stt_enabled"
+#: The flags of a roster record that `/codexUsers` switches.
+CAPABILITIES = ("codex_enabled", "imagegen_enabled", STT_CAPABILITY)
+
 
 @dataclass(frozen=True)
 class CodexUser:
@@ -45,6 +49,13 @@ class CodexUser:
     name: Optional[str]
     codex_enabled: bool
     imagegen_enabled: bool
+    #: Codex in the Transcribe bot; None follows `codex_enabled`.
+    stt_enabled: Optional[bool] = None
+
+    def may(self, capability: str) -> bool:
+        if capability == STT_CAPABILITY and self.stt_enabled is None:
+            return self.codex_enabled
+        return getattr(self, capability)
 
 
 class GuestPolicy(str, Enum):
@@ -158,7 +169,7 @@ def parse_config(text: str) -> LLMChatConfig:
     for index, value in enumerate(users_value):
         if not isinstance(value, dict):
             raise ValueError(f"codex_users[{index}] must be an object")
-        allowed_keys = {"id", "name", "codex_enabled", "imagegen_enabled"}
+        allowed_keys = {"id", "name", *CAPABILITIES}
         extra = set(value) - allowed_keys
         if extra:
             raise ValueError(
@@ -175,9 +186,18 @@ def parse_config(text: str) -> LLMChatConfig:
         for key in ("codex_enabled", "imagegen_enabled"):
             if type(value.get(key)) is not bool:
                 raise ValueError(f"codex_users[{index}].{key} must be a boolean")
+        stt_enabled = value.get(STT_CAPABILITY)
+        if stt_enabled is not None and type(stt_enabled) is not bool:
+            raise ValueError(f"codex_users[{index}].{STT_CAPABILITY} must be a boolean")
         seen_ids.add(user_id)
         users.append(
-            CodexUser(user_id, name, value["codex_enabled"], value["imagegen_enabled"])
+            CodexUser(
+                user_id,
+                name,
+                value["codex_enabled"],
+                value["imagegen_enabled"],
+                stt_enabled,
+            )
         )
     guest = GuestConfig()
     if "guest" in data:
@@ -325,11 +345,11 @@ async def _sentinel_allows(event, policy: Tuple[PolicyEntry, ...]) -> bool:
 def _manual_flag(sender_id, config: LLMChatConfig, capability: str) -> bool:
     for user in config.codex_users:
         if user.id == sender_id:
-            return getattr(user, capability)
+            return user.may(capability)
     policy = (
-        config.codex_allowed_users
-        if capability == "codex_enabled"
-        else config.codex_imagegen_allowed_users
+        config.codex_imagegen_allowed_users
+        if capability == "imagegen_enabled"
+        else config.codex_allowed_users
     )
     return sender_id in policy
 
@@ -339,6 +359,16 @@ async def can_use_codex(event, config: LLMChatConfig) -> bool:
         return False
     sender_id = getattr(event, "sender_id", None)
     return _manual_flag(sender_id, config, "codex_enabled") or await _sentinel_allows(
+        event, config.codex_allowed_users
+    )
+
+
+async def can_use_codex_stt(event, config: LLMChatConfig) -> bool:
+    """Whether the sender may use Codex in the Transcribe bot."""
+    if not config.valid:
+        return False
+    sender_id = getattr(event, "sender_id", None)
+    return _manual_flag(sender_id, config, STT_CAPABILITY) or await _sentinel_allows(
         event, config.codex_allowed_users
     )
 
@@ -470,6 +500,24 @@ def _key_value_span(text: str, tokens, object_start: int, object_end: int, key: 
     return None
 
 
+def _record_source(user: CodexUser) -> str:
+    fields = [f"id: {user.id}"]
+    if user.name is not None:
+        fields.append(f"name: {json.dumps(user.name, ensure_ascii=False)}")
+    for capability in CAPABILITIES:
+        value = getattr(user, capability)
+        if value is not None:
+            fields.append(f"{capability}: {str(value).lower()}")
+    return "{" + ", ".join(fields) + "}"
+
+
+def _changed_user(
+    config: LLMChatConfig, user_id: int, *, capability: str, enabled: bool
+) -> CodexUser:
+    user = next(user for user in configured_users(config) if user.id == user_id)
+    return dataclasses.replace(user, **{capability: enabled})
+
+
 def _updated_source(
     text: str, user_id: int, capability: str, enabled: bool, config: LLMChatConfig
 ) -> str:
@@ -490,6 +538,10 @@ def _updated_source(
                 id_span = _key_value_span(text, tokens, i, obj_end, "id")
                 if id_span and json5.loads(tokens[id_span[0]].value) == user_id:
                     flag_span = _key_value_span(text, tokens, i, obj_end, capability)
+                    if not flag_span and capability == STT_CAPABILITY:
+                        #: Optional, so a record may lack it.
+                        end = tokens[id_span[1]].end
+                        return f"{text[:end]}, {capability}: {desired}{text[end:]}"
                     if not flag_span:
                         raise ConfigUpdateError(
                             f"existing roster record lacks {capability}"
@@ -500,25 +552,23 @@ def _updated_source(
                     return text[: flag_token.start] + desired + text[flag_token.end :]
                 i = obj_end
             i += 1
-        legacy = next(user for user in configured_users(config) if user.id == user_id)
-        codex = enabled if capability == "codex_enabled" else legacy.codex_enabled
-        imagegen = (
-            enabled if capability == "imagegen_enabled" else legacy.imagegen_enabled
+        record = _record_source(
+            _changed_user(config, user_id, capability=capability, enabled=enabled)
         )
         empty = array_end == array_start + 1
         has_trailing_comma = not empty and tokens[array_end - 1].value == ","
         prefix = "" if empty or has_trailing_comma else ","
-        insertion = f"{prefix}\n    {{id: {user_id}, codex_enabled: {str(codex).lower()}, imagegen_enabled: {str(imagegen).lower()}}},"
+        insertion = f"{prefix}\n    {record},"
         position = tokens[array_end].start
         return text[:position] + insertion + text[position:]
-    legacy = next(user for user in configured_users(config) if user.id == user_id)
-    codex = enabled if capability == "codex_enabled" else legacy.codex_enabled
-    imagegen = enabled if capability == "imagegen_enabled" else legacy.imagegen_enabled
+    record = _record_source(
+        _changed_user(config, user_id, capability=capability, enabled=enabled)
+    )
     position = tokens[root_end].start
     empty = root_end == 1
     has_trailing_comma = not empty and tokens[root_end - 1].value == ","
     prefix = "" if empty or has_trailing_comma else ","
-    insertion = f"{prefix}\n  codex_users: [{{id: {user_id}, codex_enabled: {str(codex).lower()}, imagegen_enabled: {str(imagegen).lower()}}}],\n"
+    insertion = f"{prefix}\n  codex_users: [{record}],\n"
     return text[:position] + insertion + text[position:]
 
 
@@ -528,13 +578,7 @@ def _added_user_source(text: str, user_id: int, name: Optional[str]) -> str:
         raise ConfigUpdateError("configuration root span could not be located")
     root_end = _matching(tokens, 0, "{", "}")
     roster = _key_value_span(text, tokens, 0, root_end, "codex_users")
-    name_source = (
-        "" if name is None else f", name: {json.dumps(name, ensure_ascii=False)}"
-    )
-    record = (
-        f"{{id: {user_id}{name_source}, codex_enabled: false, "
-        "imagegen_enabled: false}"
-    )
+    record = _record_source(CodexUser(user_id, name, False, False))
     if roster is not None:
         array_start, array_end = roster
         if tokens[array_start].value != "[":
@@ -634,8 +678,8 @@ def _write_config_update(transform) -> LLMChatConfig:
 def update_user_access(user_id: int, capability: str, enabled: bool) -> LLMChatConfig:
     if isinstance(user_id, bool) or not isinstance(user_id, int):
         raise ConfigUpdateError("user_id must be an integer")
-    if capability not in ("codex_enabled", "imagegen_enabled"):
-        raise ConfigUpdateError("capability must be codex_enabled or imagegen_enabled")
+    if capability not in CAPABILITIES:
+        raise ConfigUpdateError(f"capability must be one of {', '.join(CAPABILITIES)}")
     if type(enabled) is not bool:
         raise ConfigUpdateError("enabled must be a boolean")
 
@@ -643,36 +687,13 @@ def update_user_access(user_id: int, capability: str, enabled: bool) -> LLMChatC
         if not any(user.id == user_id for user in configured_users(config)):
             raise ConfigUpdateError(f"user {user_id} is not configured")
         updated = _updated_source(original, user_id, capability, enabled, config)
-        roster = list(config.codex_users)
-        for index, user in enumerate(roster):
-            if user.id == user_id:
-                roster[index] = CodexUser(
-                    user.id,
-                    user.name,
-                    enabled if capability == "codex_enabled" else user.codex_enabled,
-                    (
-                        enabled
-                        if capability == "imagegen_enabled"
-                        else user.imagegen_enabled
-                    ),
-                )
-                break
+        changed = _changed_user(config, user_id, capability=capability, enabled=enabled)
+        if any(user.id == user_id for user in config.codex_users):
+            roster = [
+                changed if user.id == user_id else user for user in config.codex_users
+            ]
         else:
-            legacy = next(
-                user for user in configured_users(config) if user.id == user_id
-            )
-            roster.append(
-                CodexUser(
-                    user_id,
-                    None,
-                    enabled if capability == "codex_enabled" else legacy.codex_enabled,
-                    (
-                        enabled
-                        if capability == "imagegen_enabled"
-                        else legacy.imagegen_enabled
-                    ),
-                )
-            )
+            roster = [*config.codex_users, changed]
         #: `replace` keeps every other field, so the semantic check holds.
         expected = dataclasses.replace(config, codex_users=tuple(roster))
         return updated, expected
