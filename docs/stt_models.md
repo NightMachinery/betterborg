@@ -320,7 +320,9 @@ request is made.
   `openai`), so `/setOpenAIKey` in either bot sets it. Shared keys and the
   admin share apply as in chat (`key_sharing.chain`). A key out of credit is
   remembered in the Redis quota memory chat uses, and the next key or the
-  fallback backend answers. While the Codex gate is down, only the user's own
+  fallback backend answers. A key that is rejected or rate limited hands over to the
+  next key only, not to Codex. A line under the transcript tells of each such move.
+  While the Codex gate is down, only the user's own
   key stands in (see "The Codex gate" in
   [openai_provider.md](openai_provider.md)). The ChatGPT plan is connected in the chat bot
   with `/ChatGPT_Login`.

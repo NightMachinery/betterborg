@@ -141,6 +141,63 @@ class GptTranscriptionTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertIsNotNone(await self.quota.key_spent_until("sk-one"))
         self.assertEqual(self.calls[2]["model"], OPENAI_CODEX_ASTRA)
+        self.assertEqual(transcript.note, openai_providers.OPENAI_SPENT_NOTE)
+
+    async def test_a_key_that_is_not_out_of_credit_does_not_move_to_codex(self):
+        route = stt_providers.GptRoute(
+            GPT_ASTRA,
+            openai_providers.OPENAI,
+            keys=("sk-one", "sk-two"),
+            fallback=openai_providers.CODEX,
+        )
+        limited = type("RateLimitError", (Exception,), {"status_code": 429})
+        with self.assertRaises(limited):
+            await self._transcribe(
+                route,
+                [_Attachment("audio/ogg")],
+                outcomes=[limited("slow down"), limited("slow down")],
+            )
+        self.assertEqual([c.get("api_key") for c in self.calls], ["sk-one", "sk-two"])
+
+        self.calls.clear()
+        transcript = await self._transcribe(
+            route, [_Attachment("audio/ogg")], outcomes=[limited("slow down"), "done"]
+        )
+        self.assertIn("rate limited", transcript.note)
+
+    async def test_a_move_from_codex_to_a_key_is_told(self):
+        route = stt_providers.GptRoute(
+            GPT_ASTRA,
+            openai_providers.CODEX,
+            keys=("sk-one",),
+            fallback=openai_providers.OPENAI,
+        )
+        spent = codex_util.CodexStreamError(
+            "limit",
+            codex_util.CodexResponse(text=""),
+            usage_limit=codex_util.CodexUsageLimit(),
+        )
+        transcript = await self._transcribe(
+            route, [_Attachment("audio/ogg")], outcomes=[spent, "done"]
+        )
+        self.assertEqual(transcript.note, openai_providers.CODEX_SPENT_NOTE)
+
+    async def test_a_subscription_never_moves_to_a_key_by_itself(self):
+        spent = codex_util.CodexStreamError(
+            "limit",
+            codex_util.CodexResponse(text=""),
+            usage_limit=codex_util.CodexUsageLimit(),
+        )
+        for backend in (openai_providers.CODEX, openai_providers.CHATGPT_PLAN):
+            self.calls.clear()
+            route = stt_providers.GptRoute(GPT_ASTRA, backend, keys=("sk-one",))
+            with self.subTest(backend), patch.object(
+                stt_providers.chatgpt_plan, "device_linked", return_value=True
+            ), self.assertRaises(codex_util.CodexStreamError):
+                await self._transcribe(
+                    route, [_Attachment("audio/ogg")], outcomes=[spent]
+                )
+            self.assertEqual([c.get("api_key") for c in self.calls], [None])
 
     async def test_the_owner_of_the_key_that_answered_is_the_payer(self):
         route = stt_providers.GptRoute(

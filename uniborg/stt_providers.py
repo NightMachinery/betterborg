@@ -457,6 +457,13 @@ GPT_VIDEO_TOO_LONG = (
     "request. Send a shorter part, or choose Google AI Studio with /provider."
 )
 
+#: The order and the owners of a user's keys are in the chat bot's /keys.
+NEXT_KEY_NOTE = (
+    "An OpenAI key was {failure}, so I used the next one in your order (/keys in the"
+    " chat bot)."
+)
+
+
 async def _gpt_parts(attachments, *, sees_video: bool = False) -> list[dict]:
     """Chat-format parts for ATTACHMENTS: their sound as audio, images as images.
 
@@ -520,8 +527,10 @@ async def transcribe_gpt(
     """The JSON transcript of ATTACHMENTS by ROUTE's model.
 
     An OpenAI key out of credit, or a Codex account over its usage limit, is
-    remembered in QUOTA, and the next key or ROUTE's fallback backend tries.
-    While the Codex gate is down, only the user's own key stands in for it.
+    remembered in QUOTA, and ROUTE's fallback backend tries, as in the chat. Another
+    key also stands in for one that is rejected or rate limited. While the Codex gate
+    is down, only the user's own key stands in for it. The transcript's `note` tells
+    of each such move.
     """
     if any(stt_models.has_sound(attachment) for attachment in attachments) and not (
         codex_util.hears_audio(route.model)
@@ -556,7 +565,7 @@ async def transcribe_gpt(
             )
         return GptTranscript(
             response.text,
-            note,
+            "\n".join(filter(None, notes)) or None,
             payer_id=payer_id,
             backend=backend,
             model=model,
@@ -565,23 +574,31 @@ async def transcribe_gpt(
         )
 
     last_error = None
-    keys, note = route.keys, route.note
+    keys, notes = route.keys, [route.note]
     for backend in (route.backend, route.fallback):
         if backend == openai_providers.OPENAI:
             if not keys:
                 last_error = GptTranscriptionError(
                     "No OpenAI API key is set. Add one with /setOpenAIKey."
                 )
-            for key in keys:
+            for position, key in enumerate(keys, 1):
                 try:
                     return await respond(
                         backend, api_key=key, payer_id=route.owners.get(key)
                     )
                 except Exception as exc:
-                    if key_sharing.classify_key_failure(exc) is None:
+                    failure = key_sharing.classify_key_failure(exc)
+                    if failure is None:
                         raise
-                    if openai_providers.is_insufficient_quota(exc):
+                    spent = openai_providers.is_insufficient_quota(exc)
+                    if spent:
                         await quota.mark_key_spent(key)
+                    if position < len(keys):
+                        notes.append(NEXT_KEY_NOTE.format(failure=failure.value))
+                    elif not spent:
+                        raise
+                    elif backend != route.fallback:
+                        notes = [openai_providers.OPENAI_SPENT_NOTE]
                     last_error = exc
         elif backend == openai_providers.CODEX:
             try:
@@ -589,9 +606,10 @@ async def transcribe_gpt(
             except codex_util.CodexStreamError as exc:
                 own_key_p = route.fallback == openai_providers.OPENAI and route.own_key
                 if exc.gate_down and own_key_p:
-                    keys, note = (route.own_key,), openai_providers.GATE_DOWN_NOTE
+                    keys, notes = (route.own_key,), [openai_providers.GATE_DOWN_NOTE]
                 elif exc.usage_limit is not None:
                     await quota.mark_codex_spent(exc.usage_limit.resets_at)
+                    notes = [openai_providers.CODEX_SPENT_NOTE]
                 else:
                     raise
                 last_error = exc
