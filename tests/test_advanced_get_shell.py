@@ -41,6 +41,7 @@ from uniborg.stream_driver import StreamMode
 from test_advanced_get_guest import (
     ADMIN,
     BOT_USERNAME,
+    STRANGER,
     _FakeBorg,
     _GuestTestCase,
     _load_plugin,
@@ -303,7 +304,9 @@ class AddressedCommandTests(_ShellTestCase):
 
     def test_an_alias_prefix_runs_a_real_command_in_the_bot_chat(self):
         event = self.run_command("@shelltestai .aa printf 'alias works'", private=True)
-        self.assertEqual([entry[:2] for entry in event.log], [("respond", "alias works")])
+        self.assertEqual(
+            [entry[:2] for entry in event.log], [("respond", "alias works")]
+        )
 
     def test_primary_and_alias_prefixes_preserve_all_command_flags_and_body(self):
         builder = self.borg.handlers[0][0]
@@ -324,10 +327,14 @@ class AddressedCommandTests(_ShellTestCase):
     def test_prefixes_require_an_active_complete_name_and_whitespace(self):
         builder = self.borg.handlers[0][0]
         for text in (
-            "@OtherAI .a printf ignored", "@RetiredAI .a printf ignored",
-            "@ShellTestAIx .a printf ignored", "mail@ShellTestAI .a printf ignored",
-            "@@ShellTestAI .a printf ignored", "@ShellTestAI.a printf ignored",
-            "@ShellTestAI, .a printf ignored", "@ShellTestAI: .a printf ignored",
+            "@OtherAI .a printf ignored",
+            "@RetiredAI .a printf ignored",
+            "@ShellTestAIx .a printf ignored",
+            "mail@ShellTestAI .a printf ignored",
+            "@@ShellTestAI .a printf ignored",
+            "@ShellTestAI.a printf ignored",
+            "@ShellTestAI, .a printf ignored",
+            "@ShellTestAI: .a printf ignored",
         ):
             with self.subTest(text=text):
                 self.assertIsNone(builder.pattern(text))
@@ -335,7 +342,12 @@ class AddressedCommandTests(_ShellTestCase):
     def test_a_userbot_keeps_bare_commands_and_rejects_addressed_commands(self):
         self.borg.me.bot = False
         for builder, fn in self.borg.handlers:
-            if fn.__name__ not in ("_", "kill_handler", "restart_brishes_handler", "reinit_brishes_handler"):
+            if fn.__name__ not in (
+                "_",
+                "kill_handler",
+                "restart_brishes_handler",
+                "reinit_brishes_handler",
+            ):
                 continue
             for text in (".a printf ok", ".k", ".x", ".xf", ".sbb"):
                 with self.subTest(handler=fn.__name__, text=text):
@@ -824,7 +836,9 @@ class _KillEvent(_Event):
     def __init__(self, plugin, text, *, private=False, reply_to=None):
         super().__init__(plugin, ".a x", private=private)
         self.message.reply_to_msg_id = reply_to
-        builder = next(b for b, fn in plugin.borg.handlers if fn.__name__ == "kill_handler")
+        builder = next(
+            b for b, fn in plugin.borg.handlers if fn.__name__ == "kill_handler"
+        )
         self.pattern_match = builder.pattern(text)
         assert self.pattern_match, text
 
@@ -1220,7 +1234,8 @@ class OldPoolTests(_ShellTestCase):
                 reply = self.restart(f"@shelltestai {command}", pools=["old", "new"])
                 self.assertIn("brishes.", reply)
                 builder = next(
-                    b for b, fn in self.borg.handlers
+                    b
+                    for b, fn in self.borg.handlers
                     if fn.__name__.endswith("brishes_handler")
                     and b.pattern(f"@ShellTestAI {command}")
                 )
@@ -1698,7 +1713,129 @@ class GuestLiveTests(_GuestTestCase):
         self.assertEqual(shell_stream.JOBS, {})
         return final, entry
 
+    def _assert_hidden(self, final, entry):
+        """FINAL has only the id under which ENTRY has the text, without keys."""
+        error_id = re.search(r"Error ID: ([0-9a-f-]{36})", final).group(1)
+        self.assertEqual(final, self.plugin.GUEST_ERROR_HIDDEN.format(error_id))
+        self.assertIn(f"error {error_id}:", entry)
+        self.assertIn("RuntimeError: boom [redacted] in /srv/private", entry)
+
+    def test_a_producer_error_is_hidden_unless_the_caller_chose(self):
+        message = f"boom sk-{'a1B2' * 8} in /srv/private"
+        other = ADMIN + 1
+        for name, setup in {
+            "never chose": lambda: None,
+            "chose off": lambda: self.settings.set(ADMIN, ShellPrefs()),
+            "another admin chose on": lambda: self.settings.set(
+                other, ShellPrefs(guest_errors=True)
+            ),
+            "an unknown stored value": lambda: self.settings.storage.set(
+                ADMIN, {"guest_errors": "maybe"}
+            ),
+        }.items():
+            with self.subTest(name):
+                setup()
+                self.edits.clear()
+                self._assert_hidden(*self._guest_error(message))
+
+    def test_a_hidden_error_goes_to_the_callers_private_chat(self):
+        final, entry = self._guest_error(f"boom sk-{'a1B2' * 8} in /srv/private")
+
+        self._assert_hidden(final, entry)
+        error_id = re.search(r"Error ID: ([0-9a-f-]{36})", final).group(1)
+        ((chat, text),) = self.borg.sent
+        self.assertEqual(chat, ADMIN)
+        header, _, error = text.partition("\n\n")
+        self.assertIn(f"(Error ID: {error_id})\nCommand: x", header)
+        self.assertIn("RuntimeError: boom [redacted] in /srv/private", error)
+        self.assertIn(error.strip(), entry)
+
+    def test_a_shown_error_sends_no_private_message(self):
+        self.settings.set(ADMIN, ShellPrefs(guest_errors=True))
+        self._guest_error("boom")
+        self.assertEqual(self.borg.sent, [])
+
+    def test_a_long_hidden_error_is_a_file_in_the_private_chat(self):
+        with patch.object(util, "send_text_as_file", AsyncMock()) as send_file:
+            final, entry = self._guest_error("😀" * 5000 + " the end")
+
+        self.assertEqual(self.borg.sent, [])
+        error_id = re.search(r"Error ID: ([0-9a-f-]{36})", final).group(1)
+        (error,) = send_file.await_args.args
+        self.assertIn("😀" * 5000 + " the end", error)
+        kwargs = send_file.await_args.kwargs
+        self.assertEqual(kwargs["chat"], ADMIN)
+        self.assertEqual(kwargs["filename"], f"error-{error_id}.txt")
+        self.assertIn(error_id, kwargs["caption"])
+
+    def test_a_private_message_that_fails_is_only_logged(self):
+        self.borg.send_error = RuntimeError(f"blocked sk-{'a1B2' * 8}")
+        with patch.object(self.plugin.logger, "warning") as warning:
+            final, _ = self._guest_error("boom")
+
+        self.assertRegex(final, r"^Something went wrong here")
+        self.assertEqual(len(self.edits), 2)
+        _message, _error_id, reason = warning.call_args.args
+        self.assertEqual(reason, "RuntimeError: blocked [redacted]")
+
+    def _dm(self, query, command="echo  one\n two"):
+        asyncio.run(
+            self.plugin._dm_guest_error(
+                query, SimpleNamespace(command=command), error="boom", error_id="E1"
+            )
+        )
+        return self.borg.sent
+
+    def test_only_an_admin_gets_the_private_message(self):
+        for caller in (STRANGER, None, -100):
+            with self.subTest(caller=caller):
+                query = SimpleNamespace(caller_id=caller, trigger=None)
+                self.assertEqual(self._dm(query), [])
+
+    def test_the_private_message_names_the_command_and_a_known_title(self):
+        for chat, place in (
+            (SimpleNamespace(title="Some group"), " in Some group"),
+            (SimpleNamespace(first_name="Alice"), ""),
+            (None, ""),
+        ):
+            with self.subTest(place=place):
+                self.borg.sent.clear()
+                query = SimpleNamespace(
+                    caller_id=ADMIN, trigger=SimpleNamespace(chat=chat)
+                )
+                self.assertEqual(
+                    self._dm(query),
+                    [
+                        (
+                            ADMIN,
+                            f"⚠️ A guest command failed{place}. (Error ID: E1)\n"
+                            "Command: echo one two\n\nboom",
+                        )
+                    ],
+                )
+
+    def test_a_key_in_the_command_is_not_repeated(self):
+        query = SimpleNamespace(caller_id=ADMIN, trigger=SimpleNamespace(chat=None))
+        ((_chat, text),) = self._dm(query, command="curl -H sk-" + "a1B2" * 8)
+        self.assertIn("Command: curl -H [redacted]", text)
+
+    def test_a_producer_error_is_hidden_when_the_settings_cannot_be_read(self):
+        with patch.object(self.settings, "get", side_effect=OSError("locked")):
+            shown = self.plugin._shows_guest_errors(ADMIN)
+        self.assertIs(shown, False)
+
+    def test_the_environment_shows_errors_to_who_never_chose(self):
+        with patch.object(shell_settings, "GUEST_ERRORS", True):
+            final, _ = self._guest_error("boom")
+            self.assertIn("RuntimeError: boom", final)
+
+            self.settings.set(ADMIN, ShellPrefs(guest_errors=False))
+            self.edits.clear()
+            final, _ = self._guest_error("boom")
+            self.assertNotIn("boom", final)
+
     def test_a_producer_error_shows_the_text_of_the_log_without_keys(self):
+        self.settings.set(ADMIN, ShellPrefs(guest_errors=True))
         key = "sk-" + "a1B2" * 8
         login = "someone:hunter2"
         final, entry = self._guest_error(
@@ -1716,6 +1853,7 @@ class GuestLiveTests(_GuestTestCase):
             self.assertNotIn(login, text)
 
     def test_a_long_producer_error_fits_and_keeps_its_end(self):
+        self.settings.set(ADMIN, ShellPrefs(guest_errors=True))
         key = "sk-" + "a1B2" * 8
         final, entry = self._guest_error("😀" * 5000 + f" {key} the end")
 

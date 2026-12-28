@@ -322,9 +322,11 @@ done</code></pre>
 <dt>When a command with a preview ends: Edit the preview (the default) or New reply</dt>
 <dd>Edit the preview turns the preview into the output. An edited message changes silently, with no notification; a draft becomes a new message, which notifies. New reply sends the output as a new reply, which notifies, and removes the preview.</dd>
 <dt>Renderer: On (the default) or Off</dt>
-<dd>On shows output as a terminal would (progress bars show their last state, colours are removed). Off shows the output as the command wrote it, except that <code>.aa</code> turns each carriage return into a line break. This setting also applies to your <a href="#guest">guest mode</a> answers; the others do not.</dd>
+<dd>On shows output as a terminal would (progress bars show their last state, colours are removed). Off shows the output as the command wrote it, except that <code>.aa</code> turns each carriage return into a line break. This setting also applies to your <a href="#guest">guest mode</a> answers.</dd>
+<dt>Guest errors: Off (the default) or On</dt>
+<dd>What a <a href="#guest">guest mode</a> answer shows when the shell itself fails. Off shows only an error id, and the bot sends you the details under that id in your private chat with it. The bot's log has them too. On shows the error's text to everyone in that chat, with keys removed. A command that merely exits with an error is not affected.</dd>
 </dl>
-<p>Each setting can also be typed: <code>/settings private drafts</code> (or <code>edits</code>), <code>/settings groups edits</code>, <code>/settings final edit</code> (or <code>reply</code>), <code>/settings render off</code> (or <code>on</code>).</p>
+<p>Each setting can also be typed: <code>/settings private drafts</code> (or <code>edits</code>), <code>/settings groups edits</code>, <code>/settings final edit</code> (or <code>reply</code>), <code>/settings render off</code> (or <code>on</code>), <code>/settings errors on</code> (or <code>off</code>).</p>
 
 <h3>Files</h3>
 <p>After the text, the bot sends every file left at the top level of the scratch directory, including files whose names start with a dot. Directories are skipped with everything inside them, so pack a directory with <code>zip</code> or <code>tar</code> to get it back.</p>
@@ -477,6 +479,8 @@ python3 start_server.py    # or with the FastAPI server</code></pre>
 <dd><code>0</code> turns <a href="#live">live output</a> off: every command replies only when it ends, with its raw output, as before. <code>false</code>, <code>no</code> and <code>off</code> do the same; <code>1</code>, <code>true</code>, <code>yes</code>, <code>on</code>, an empty value or unset leaves it on, in any letter case; any other value stops the bot at startup.</dd>
 <dt><code>borg_guest_trigger_guard</code></dt>
 <dd><code>0</code> turns off the "＠" rewriting described under <a href="#guest">Guest mode</a>. It takes the same words as <code>borg_shell_streaming</code>.</dd>
+<dt><code>borg_guest_shell_errors</code></dt>
+<dd><code>1</code> turns the <a href="#settings">setting</a> Guest errors on for every admin who has not chosen. It takes the same words as <code>borg_shell_streaming</code>, but an empty or unknown value or unset leaves it off.</dd>
 </dl>
 <p>For example, an instance with its own session, a smaller pool and one extra admin:</p>
 <pre><code>borg_session=session_shell \

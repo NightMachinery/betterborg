@@ -371,8 +371,19 @@ The settings, with their defaults:
 - `final_mode` (`shell_settings.FinalMode`): what a command that showed a
   preview sends when it ends, EDIT_PREVIEW (the preview becomes the final) or
   NEW_REPLY (a new reply, as before live output).
-- `render`: show output as a terminal would (`term_render`), on. It is the
-  only setting that also applies to the admin's guest answers.
+- `render`: show output as a terminal would (`term_render`), on. It also
+  applies to the admin's guest answers.
+- `guest_errors`: what a guest answer shows when the shell itself fails, off.
+  Off, it is a fixed sentence with an error id; on, also the traceback, cut at
+  its start to fit. Off, the caller also gets the traceback under that id in the
+  private chat with the bot, as a file when it is too long for a message; if
+  that cannot be sent, the log says so and the answer stays as it is. The log has
+  the traceback under the same id either way, and keys and proxy logins are
+  removed everywhere. Private chats and groups the bot
+  is in are not affected. The default is the environment variable
+  `borg_guest_shell_errors`, read once at startup with the words of the kill
+  switch below, except that unset, empty and unknown values are off; an unknown
+  one is logged.
 
 ### The `/settings` panel
 
@@ -385,14 +396,14 @@ forwarded, not an echoed guest answer), and a non-admin gets no reply.
   value, and a row of inline buttons per setting. The rows of the two
   live-output scopes are the chat bot's `/stream` rows
   (`stream_driver.stream_mode_rows`); the others are "When it ends" (Edit
-  the preview, New reply) and "Renderer" (On, Off).
+  the preview, New reply), "Renderer" (On, Off) and "Guest errors" (On, Off).
 - In a group it replies that the panel is in the private chat with the bot,
   and changes nothing.
 - Text forms change one setting, then show the panel: `/settings private
   drafts|edits`, `/settings groups drafts|edits`, `/settings final
-  edit|reply` and `/settings render on|off`, in any letter case, with any
-  blanks between the words, line breaks included. Anything else gets the
-  usage line. `/settings@thisbot` works too.
+  edit|reply`, `/settings render on|off` and `/settings errors on|off`, in any
+  letter case, with any blanks between the words, line breaks included.
+  Anything else gets the usage line. `/settings@thisbot` works too.
 - A button's callback data is `shs:` and the same words joined by ":"
   (`shs:private:edits`, `shs:final:reply`, `shs:render:off`), so a press and
   a text form go through one parser, `setting_change`. Its handler takes
@@ -752,7 +763,8 @@ and its answer shows the output live. The code is `_run_guest_shell` and
   before; on a brish without `popen`, `.a` is rendered from its captured
   output, as in a chat.
 - **Failures**: a producer's error leaves the preview in place (a guest
-  answer cannot be deleted), and the traceback replaces it, as before.
+  answer cannot be deleted), and the error replaces it: its id, or with
+  `guest_errors` on also the traceback.
 
 ## Shutdown and restarts
 

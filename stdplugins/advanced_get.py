@@ -934,7 +934,7 @@ async def restart_brishes_handler(event):
 BOT_COMMANDS = [
     {
         "command": "settings",
-        "description": "Shell settings: live output, finished commands, renderer",
+        "description": "Shell settings: live output, renderer, guest errors",
     },
     {"command": "help", "description": "The shell's commands"},
 ]
@@ -945,12 +945,12 @@ FINAL_MODE_NAMES = {
 }
 #: The words of `/settings final WORD`, and of its buttons' data.
 FINAL_MODE_WORDS = {"edit": FinalMode.EDIT_PREVIEW, "reply": FinalMode.NEW_REPLY}
-RENDER_NAMES = {True: "On", False: "Off"}
-RENDER_WORDS = {"on": True, "off": False}
+ON_OFF_NAMES = {True: "On", False: "Off"}
+ON_OFF_WORDS = {"on": True, "off": False}
 SETTINGS_USAGE = (
     "Usage: `/settings`, or `/settings private drafts|edits`, "
     "`/settings groups drafts|edits`, `/settings final edit|reply`, "
-    "`/settings render on|off`."
+    "`/settings render on|off`, `/settings errors on|off`."
 )
 SETTINGS_IN_PRIVATE = (
     "The shell settings are in my private chat: send /settings to me there."
@@ -965,7 +965,7 @@ HELP_TEXT = """**Shell**
 A command still running after 2 s shows its output live.
 `.k` stops a running command: as a reply to it or its preview, or alone. `.k N` stops #N, `.k all` stops every one here, `.k ls` lists them.
 `.x` (or `.sbb`, `.xf`) restarts the shell pool.
-/settings: how live output shows, what it becomes when the command ends, and the renderer.
+/settings: how live output shows, what it becomes when the command ends, the renderer, and errors in guest chats.
 In this chat, shell commands also accept a leading `@{username}` or any active alias, separated by whitespace.
 `@{username} .a CMD` runs CMD from any chat, where guest mode is on; `@{username} .k` there stops it, with the forms of `.k`."""
 
@@ -1005,11 +1005,17 @@ def setting_change(words: list[str]) -> Optional[SettingChange]:
                 apply=partial(_set_field, name="final_mode", value=mode),
                 summary=f"When it ends: {FINAL_MODE_NAMES[mode]}.",
             )
-        case ["render", word] if word in RENDER_WORDS:
-            render = RENDER_WORDS[word]
+        case ["render", word] if word in ON_OFF_WORDS:
+            render = ON_OFF_WORDS[word]
             return SettingChange(
                 apply=partial(_set_field, name="render", value=render),
-                summary=f"Renderer: {RENDER_NAMES[render].lower()}.",
+                summary=f"Renderer: {ON_OFF_NAMES[render].lower()}.",
+            )
+        case ["errors", word] if word in ON_OFF_WORDS:
+            shown = ON_OFF_WORDS[word]
+            return SettingChange(
+                apply=partial(_set_field, name="guest_errors", value=shown),
+                summary=f"Errors in guest chats: {ON_OFF_NAMES[shown].lower()}.",
             )
         case _:
             return None
@@ -1050,7 +1056,12 @@ def _settings_text(prefs) -> str:
         "",
         "**Renderer**: show output as a terminal would, so a progress bar shows "
         "its last state and colours are removed. Off shows the output raw.",
-        f"Now: **{RENDER_NAMES[prefs.render]}**",
+        f"Now: **{ON_OFF_NAMES[prefs.render]}**",
+        "",
+        "**Errors in guest chats**: when the shell itself fails there, show the "
+        "error's text to everyone in that chat, without keys. Off shows only its "
+        "number there, and I send you the text here under that number.",
+        f"Now: **{ON_OFF_NAMES[prefs.guest_errors]}**",
     ]
     if not draft_stream.DRAFTS_SUPPORTED:
         lines.append(
@@ -1085,10 +1096,17 @@ def _settings_rows(prefs) -> list:
         ),
         _choice_row(
             "render",
-            RENDER_WORDS,
+            ON_OFF_WORDS,
             current=prefs.render,
-            names=RENDER_NAMES,
+            names=ON_OFF_NAMES,
             label="Renderer",
+        ),
+        _choice_row(
+            "errors",
+            ON_OFF_WORDS,
+            current=prefs.guest_errors,
+            names=ON_OFF_NAMES,
+            label="Guest errors",
         ),
     ]
 
@@ -1192,6 +1210,9 @@ GUEST_CAPTION_LIMIT = guest_util.CAPTION_LIMIT_UNITS
 GUEST_FOOTER_RESERVE = 300
 GUEST_OUTPUT_FILE = "output.txt"
 GUEST_ERROR = "Julia encountered an exception. :( (Error ID: {})"
+GUEST_ERROR_HIDDEN = (
+    "Something went wrong here; the log has the details. (Error ID: {})"
+)
 
 _guest_claims = guest_util.QueryClaims(
     backend=guest_util.redis_claim_backend(redis_util.get_redis)
@@ -1276,6 +1297,52 @@ def _error_answer(error, *, error_id, limit=GUEST_TEXT_LIMIT):
     if tg_format.utf16_len(error) > budget:
         error = "…" + tg_format.tail_utf16(error, budget - 1)
     return head + error
+
+
+def _shows_guest_errors(caller_id) -> bool:
+    """Whether CALLER_ID wants the text of errors in guest chats; if in doubt, no."""
+    try:
+        return shell_settings.SETTINGS.get(caller_id).guest_errors
+    except Exception:
+        logger.warning("Could not read the shell settings", exc_info=True)
+        return False
+
+
+async def _dm_guest_error(query, request, *, error, error_id):
+    """Sends ERROR, a redacted traceback, to the admin whose command failed.
+
+    Only to that account's private chat with the bot. A failure is logged and
+    goes no further, as the guest answer is already there.
+    """
+    if not util.is_admin_by_id(query.caller_id):
+        return
+    try:
+        title = getattr(query.trigger.chat, "title", None)
+        place = f" in {tg_format.truncate_utf16(title, 100)}" if title else ""
+        command = redaction.redact_secrets(" ".join(request.command.split()))
+        header = (
+            f"⚠️ A guest command failed{place}. (Error ID: {error_id})\n"
+            f"Command: {tg_format.truncate_utf16(command, 200)}"
+        )
+        text = f"{header}\n\n{error}"
+        if tg_format.utf16_len(text) <= GUEST_TEXT_LIMIT:
+            await borg.send_message(
+                query.caller_id, text, parse_mode=None, link_preview=False
+            )
+        else:
+            await util.send_text_as_file(
+                error,
+                chat=query.caller_id,
+                filename=f"error-{error_id}.txt",
+                caption=header,
+                parse_mode=None,
+            )
+    except Exception as exc:
+        logger.warning(
+            "Could not send error %s to the admin: %s",
+            error_id,
+            redaction.describe(exc),
+        )
 
 
 def _write_output(output, *, cwd):
@@ -1534,7 +1601,11 @@ async def guest_shell(query):
             #: Everyone in the chat sees the answer, so no key may be in it.
             error = redaction.exception_text(exc)
             logger.error("Guest shell, error %s:\n%s", error_id, error)
-            await answer.finalize(text=_error_answer(error, error_id=error_id))
+            if _shows_guest_errors(query.caller_id):
+                await answer.finalize(text=_error_answer(error, error_id=error_id))
+            else:
+                await answer.finalize(text=GUEST_ERROR_HIDDEN.format(error_id))
+                await _dm_guest_error(query, request, error=error, error_id=error_id)
 
 
 guest_util.register_guest_handler(

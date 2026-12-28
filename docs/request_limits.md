@@ -51,9 +51,13 @@ redirect, must have public addresses only. The answer must be audio, of 500 MB a
 ## Errors
 
 An unexpected error shows an id. The text goes to the log, and to an admin who asks in
-private. The shell bot, which only admins can use, shows the text in guest chats too. A
-quota error gets a fixed sentence. Keys and the logins of proxies are removed from
-every such text and from the logs (`uniborg/redaction.py`).
+private. A quota error gets a fixed sentence. Keys and the logins of proxies are removed
+from every such text and from the logs (`uniborg/redaction.py`).
+
+The shell bot shows the text in its admins' private chats and in the groups it is in. In
+a guest chat it shows the id only, and sends the text to the admin who ran the command,
+in the private chat with the bot. With `/settings errors on`, that admin has the text in
+the guest chat instead (`docs/shell_streaming.md`).
 
 ## What is kept
 

@@ -7,7 +7,12 @@ The settings are kept per user in `UserStorage(purpose="shell")`:
   bot's /stream uses: drafts in private chats, edits in groups, by default;
 - what the preview becomes when the command ends (`FinalMode`);
 - whether output is shown as a terminal would show it (`render`,
-  `term_render`), or raw.
+  `term_render`), or raw;
+- whether an error of the shell itself shows its text in a guest chat, where
+  everyone sees it, or only the number of its entry in the log
+  (`guest_errors`). Who never chose follows the environment variable
+  `borg_guest_shell_errors`: it takes the same words as below, but unset,
+  empty or anything unknown hides the text.
 
 `SHELL_STREAMING`, read once from the environment variable
 `borg_shell_streaming`, turns live output off altogether. It takes the words
@@ -18,7 +23,7 @@ This is a core module, so a plugin reload never re-executes it. More is in
 docs/shell_streaming.md.
 """
 
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, field, fields
 from enum import Enum
 import logging
 from typing import Any
@@ -32,6 +37,7 @@ _log = logging.getLogger(__name__)
 #: The `UserStorage` purpose, so the folder under ~/.borg/.
 PURPOSE = "shell"
 STREAMING_ENV = "borg_shell_streaming"
+GUEST_ERRORS_ENV = "borg_guest_shell_errors"
 
 
 def streaming_switch(*, environ=None) -> bool:
@@ -42,6 +48,22 @@ def streaming_switch(*, environ=None) -> bool:
 #: Off, `.a`, `.af` and `.aa` run as they did before live output: no job, no
 #: preview, no renderer.
 SHELL_STREAMING = streaming_switch()
+
+
+def guest_errors_switch(*, environ=None) -> bool:
+    """Whether `borg_guest_shell_errors` in ENVIRON shows errors in guest chats.
+
+    A value that is no switch hides them, and is logged.
+    """
+    try:
+        return env_switch.env_switch(GUEST_ERRORS_ENV, default=False, environ=environ)
+    except ValueError as exc:
+        _log.warning("Errors stay hidden in guest chats: %s", exc)
+        return False
+
+
+#: What `ShellPrefs.guest_errors` is for an admin who never chose.
+GUEST_ERRORS = guest_errors_switch()
 
 
 class FinalMode(str, Enum):
@@ -61,6 +83,8 @@ class ShellPrefs:
     final_mode: FinalMode = FinalMode.EDIT_PREVIEW
     #: Show output as a terminal would (`term_render`).
     render: bool = True
+    #: Show the text of an error in a guest chat, not only its number.
+    guest_errors: bool = field(default_factory=lambda: GUEST_ERRORS)
 
 
 _FIELD_TYPES = {f.name: f.type for f in fields(ShellPrefs)}

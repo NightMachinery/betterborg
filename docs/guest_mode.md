@@ -212,7 +212,9 @@ dropped, never run late.
   stopped command's answer adds "⏹ Stopped" under the exit code. Output is
   shown as a terminal would show it unless the caller turned the renderer
   off in `/settings`. Empty output reads "The process exited N.". An
-  exception becomes the traceback.
+  exception becomes its error id, and the traceback goes to the caller's DM; with
+  `/settings errors on` the answer has the traceback instead
+  (docs/shell_streaming.md).
 - **Files go to the caller's DM**, after a header message naming the command:
   the files the command left in its working directory, plus `output.txt` with
   the whole output when it was cut (`output-<random>.txt` when the command

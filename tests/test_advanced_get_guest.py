@@ -43,6 +43,8 @@ class _FakeBorg:
         self.handlers = []
         self.guest_handlers = []
         self.sent = []
+        #: What `send_message` raises.
+        self.send_error = None
         #: The names of the coroutines the plugin scheduled; none of them runs.
         self.scheduled = []
         self.loop = SimpleNamespace(create_task=self._create_task)
@@ -62,6 +64,8 @@ class _FakeBorg:
         self.guest_handlers.append((builder, callback))
 
     async def send_message(self, chat, text, **kwargs):
+        if self.send_error is not None:
+            raise self.send_error
         self.sent.append((chat, text))
         return SimpleNamespace(id=len(self.sent))
 
@@ -410,7 +414,7 @@ class GuestShellTests(_GuestTestCase):
 
         final = self.edits[-1]["text"]
         self.assertIn("Error ID", final)
-        self.assertIn("RuntimeError: boom", final)
+        self.assertNotIn("boom", final)
         self.assertEqual(list(Path(self.dl_base).iterdir()), [])
 
     def test_a_brish_command_runs_on_the_shell_pool(self):

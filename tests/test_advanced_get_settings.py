@@ -167,6 +167,7 @@ class PanelTests(_SettingsTestCase):
                 ["Groups: Drafts", "✅ Groups: Edits"],
                 ["✅ When it ends: Edit the preview", "When it ends: New reply"],
                 ["✅ Renderer: On", "Renderer: Off"],
+                ["Guest errors: On", "✅ Guest errors: Off"],
             ],
         )
 
@@ -193,6 +194,8 @@ class PanelTests(_SettingsTestCase):
             ("final reply", ShellPrefs(final_mode=FinalMode.NEW_REPLY)),
             ("render off", ShellPrefs(render=False)),
             ("RENDER On", ShellPrefs()),
+            ("errors on", ShellPrefs(guest_errors=True)),
+            ("errors off", ShellPrefs()),
         ):
             with self.subTest(args=args):
                 self.settings.set(ADMIN, ShellPrefs())
@@ -220,7 +223,13 @@ class PanelTests(_SettingsTestCase):
         self.assertTrue(self.command("/help\nme", handler="help_handler"))
 
     def test_a_bad_argument_gets_the_usage(self):
-        for args in ("render", "render maybe", "final edit now", "channels drafts"):
+        for args in (
+            "render",
+            "render maybe",
+            "errors maybe",
+            "final edit now",
+            "channels drafts",
+        ):
             with self.subTest(args=args):
                 ((text, _kwargs),) = self.command(f"/settings {args}")
 
@@ -265,6 +274,8 @@ class PressTests(_SettingsTestCase):
             "When it ends: New reply.",
             "Renderer: on.",
             "Renderer: off.",
+            "Errors in guest chats: on.",
+            "Errors in guest chats: off.",
         ]
 
         for data, toast in zip(datas, expected, strict=True):

@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from uniborg import env_switch, guest_util, shell_settings, stream_driver
 from uniborg.shell_settings import FinalMode, ShellPrefs, ShellSettings
@@ -45,6 +46,7 @@ class ShellSettingsTests(unittest.TestCase):
                 stream_groups=StreamMode.EDITS,
                 final_mode=FinalMode.EDIT_PREVIEW,
                 render=True,
+                guest_errors=False,
             ),
         )
 
@@ -112,6 +114,43 @@ class ShellSettingsTests(unittest.TestCase):
         settings = ShellSettings()
 
         self.assertIsNone(settings._storage)
+
+
+class GuestErrorsSwitchTests(unittest.TestCase):
+    """`borg_guest_shell_errors`, the default of `ShellPrefs.guest_errors`."""
+
+    @staticmethod
+    def switch(environ):
+        return shell_settings.guest_errors_switch(environ=environ)
+
+    def test_only_the_words_for_on_show_errors(self):
+        self.assertIs(self.switch({}), False)
+        for word in env_switch.ON_VALUES | env_switch.OFF_VALUES:
+            for value in (word, f" {word.upper()}\n"):
+                with self.subTest(value=value):
+                    on = word != "" and word in env_switch.ON_VALUES
+                    self.assertIs(
+                        self.switch({shell_settings.GUEST_ERRORS_ENV: value}), on
+                    )
+
+    def test_anything_else_hides_them_and_is_logged(self):
+        for value in ("2", "maybe", "enabled"):
+            with self.subTest(value=value), self.assertLogs(
+                shell_settings.__name__, "WARNING"
+            ) as logs:
+                shown = self.switch({shell_settings.GUEST_ERRORS_ENV: value})
+                self.assertIs(shown, False)
+                self.assertIn(shell_settings.GUEST_ERRORS_ENV, logs.output[0])
+
+    def test_it_is_the_default_of_who_never_chose(self):
+        with patch.object(shell_settings, "GUEST_ERRORS", True):
+            with tempfile.TemporaryDirectory() as root:
+                settings = ShellSettings(
+                    storage=UserStorage(purpose=shell_settings.PURPOSE, root=root)
+                )
+                self.assertTrue(settings.get(USER).guest_errors)
+                settings.set(USER, ShellPrefs(guest_errors=False))
+                self.assertFalse(settings.get(USER).guest_errors)
 
 
 class StreamingSwitchTests(unittest.TestCase):
