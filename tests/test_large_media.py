@@ -1,4 +1,4 @@
-"""Large files of a transcription: sent as sound, one large request at a time."""
+"""Large files of a transcription without uploads: sound, one request at a time."""
 
 import asyncio
 from pathlib import Path
@@ -10,7 +10,7 @@ import llm
 import pytest
 
 import test_stt
-from uniborg import ffmpeg, llm_util, request_limits, stt_models
+from uniborg import ffmpeg, llm_util, request_limits, stt_media, stt_models
 
 stt = test_stt.stt
 needs_ffmpeg = pytest.mark.skipif(
@@ -123,21 +123,26 @@ def test_one_large_request_runs_at_a_time(size, together):
 
 
 def test_the_transcript_says_that_a_video_was_only_heard():
+    job = _job(20)
+    job.provider = "vertex"
+    job.attachments[0].type = "video/mp4"
     heard = llm.Attachment(content=b"x", type="audio/ogg")
     fitted = stt_models.FittedFiles(attachments=[heard], unseen_video=True)
     run = AsyncMock(return_value=stt.Transcription(text="hello", raw=""))
     with patch.object(stt_models, "REQUEST_MAX_BYTES", 10), patch.object(
         stt_models, "fit_request", AsyncMock(return_value=fitted)
     ), patch.object(stt, "_run_fitted_stt_job", run):
-        result = asyncio.run(stt.run_stt_job(_job(20), user_id=1, status_message=None))
+        result = asyncio.run(stt.run_stt_job(job, user_id=1, status_message=None))
     assert run.await_args.args[0].attachments == [heard]
-    assert result.text == f"hello\n\n__{stt.UNSEEN_VIDEO_NOTE}__"
+    note = stt.unseen_video_note(stt_media.NO_UPLOADS)
+    assert "Vertex AI takes at most 70 MB" in note
+    assert result.text == f"hello\n\n__{note}__"
 
     error = stt_models.FilesTooLargeError(limit=70 * request_limits.MB)
     with patch.object(stt_models, "REQUEST_MAX_BYTES", 10), patch.object(
         stt_models, "fit_request", AsyncMock(side_effect=error)
     ), pytest.raises(stt.SttRequestError, match="70 MB"):
-        asyncio.run(stt.run_stt_job(_job(20), user_id=1, status_message=None))
+        asyncio.run(stt.run_stt_job(job, user_id=1, status_message=None))
 
 
 def test_a_user_has_one_conversion_at_a_time():

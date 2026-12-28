@@ -38,7 +38,7 @@ class AudioCancellationTests(unittest.IsolatedAsyncioTestCase):
 
         try:
             with patch.object(ffmpeg.asyncio, "create_subprocess_exec", launch):
-                task = asyncio.create_task(stt_models._to_ogg_opus(Path("source"), Path("target")))
+                task = asyncio.create_task(stt_models.to_ogg_opus(Path("source"), Path("target")))
                 await asyncio.wait_for(started.wait(), 2)
                 task.cancel()
                 with self.assertRaises(asyncio.CancelledError):

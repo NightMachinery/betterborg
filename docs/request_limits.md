@@ -6,9 +6,12 @@ What one request, or one user, may cost a bot. The numbers are constants in the 
 
 - **Transcribe**: 500 MB per request, counting the message, its album and the message
   it answers. Nothing is downloaded before the user's key is found. Two files are
-  downloaded at a time per user. Files of up to 70 MB together go to the model as they
-  are. Larger ones go as sound with a low bit rate, so the model does not see a video of
-  that size, and the bot says so. If even the sound is too large, the bot refuses.
+  downloaded at a time per user. Admins have no limit but Telegram's and Google's 2 GB per
+  file. How large and long videos reach the model is in [stt_models.md](stt_models.md),
+  "Large and long files". A download above 20 MB is refused when it would leave less than
+  5 GB of the disk free, counting the other downloads that are running; this holds for
+  admins too. Downloads are deleted with their request, and those of a killed bot when it
+  starts again (only with a run folder of its own, `borg_run_dir`).
 - **Chat**: 100 MB per request, whether a file is downloaded, cached or restored. The
   newest files come first; one that does not fit is left out, and the bot says so. Files
   above 20 MB are not kept in Redis; they are downloaded again when needed. A file that
@@ -29,7 +32,8 @@ The limits of Transcribe and Chat do not apply to the bot's admins.
 
 - **Chat** answers four requests of a user at a time; an export (`/asFile`) counts as
   well. `/stop` frees them.
-- **Transcribe** sends one request above 50 MB at a time, whoever asks.
+- **Transcribe** sends one request above 50 MB at a time, whoever asks. An uploaded file
+  is not held in memory, so uploads do not wait.
 - **Speech** reads two messages of a user at a time, and 30 messages up a reply chain.
 - **Key offers** (`/shareKey`): five per user and day.
 - **ffmpeg** (`uniborg/ffmpeg.py`) runs twice at a time per bot and once per user, for

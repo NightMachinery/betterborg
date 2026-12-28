@@ -12,7 +12,7 @@ from uniborg import callback_util
 from uniborg import bot_util
 from uniborg import prompts, stt_models
 from uniborg import antigravity, antigravity_telegram
-from uniborg import stt_preferences, stt_providers
+from uniborg import gemini_files, stt_media, stt_preferences, stt_providers
 from uniborg import chatgpt_plan, codex_aliases, key_sharing, key_usage, llm_chat_config
 from uniborg import openai_providers
 from uniborg import ffmpeg, request_limits
@@ -529,6 +529,8 @@ async def _transcribe_with_retry(
     progress: Optional[SttProgress] = None,
     provider: str = "gemini",
     visuals: str = VISUALS_DEFAULT,
+    uploads=(),
+    low_resolution: bool = False,
 ) -> SttAnswer:
     """Transcribes ATTACHMENTS with the first of MODELS that answers.
 
@@ -542,6 +544,9 @@ async def _transcribe_with_retry(
     A model that refuses the API key is skipped at once, and for that key it
     stays skipped for STT_MODEL_UNAVAILABLE_SECONDS. When it was the last
     model, `SttModelRefusedError` says so.
+
+    A media model reads UPLOADS, the uploaded copies of ATTACHMENTS, if any, and
+    sees videos at LOW_RESOLUTION if so.
 
     Raises on the last failure.
     """
@@ -625,13 +630,16 @@ async def _transcribe_with_retry(
                         silent=sound.silent,
                         failed=failed,
                     )
-                if provider == stt_providers.VERTEX:
-                    text = await stt_providers.transcribe_vertex(
+                if provider == stt_providers.VERTEX or uploads or low_resolution:
+                    text = await stt_providers.transcribe_google(
                         model=current_model_name,
                         attachments=attachments,
                         key=api_key,
                         prompt=ask.prompt,
                         schema=ask.schema,
+                        provider=provider,
+                        uploads=uploads,
+                        low_resolution=low_resolution,
                     )
                     return SttAnswer(
                         model_name=current_model_name, raw=text, failed=failed
@@ -793,6 +801,17 @@ class SttJob:
     openai_backend: str = openai_providers.DEFAULT
     #: The `/settings` visuals mode.
     visuals: str = VISUALS_DEFAULT
+    #: `gemini_files.UploadedFile`s, when the files are too large for a request.
+    uploads: tuple = ()
+    #: Whether the model sees videos at a low resolution, as they are long.
+    low_resolution: bool = False
+
+    def sees_video(self) -> bool:
+        """Whether the first model takes videos, not only their sound."""
+        return self.provider in (
+            stt_providers.GEMINI,
+            stt_providers.VERTEX,
+        ) and not stt_models.is_speech_model(self.models[0])
 
     def shows_visuals(self, attachments=None) -> bool:
         """Whether to show the visual description for ATTACHMENTS (default: all)."""
@@ -809,6 +828,8 @@ class Transcription:
     raw: str
     #: The model that answered.
     model_name: str = ""
+    #: Why that model took only the sound of videos, if it is one that does.
+    sound_only: Optional[str] = None
 
 
 def prepare_stt_job(
@@ -1014,51 +1035,118 @@ def format_transcription(
 #: only one with more than this runs at a time, whoever sent it.
 LARGE_REQUEST_BYTES = 50 * request_limits.MB
 _LARGE_REQUESTS = asyncio.Semaphore(1)
-UNSEEN_VIDEO_NOTE = "The files are large, so I only used the sound of the videos."
+#: Keeps the disk from filling up with downloads, whoever asks.
+DISK = request_limits.DiskBudget()
+
+
+def unseen_video_note(reason: str) -> str:
+    return f"I only used the sound of the videos: {reason}."
+
+
+async def _media_plan(job: SttJob, *, folder: str) -> stt_media.MediaPlan:
+    """How the files of JOB reach its model. Raises `SttRequestError`."""
+    try:
+        if job.sees_video():
+            return await stt_media.plan(
+                job.attachments,
+                folder=folder,
+                uploads=job.provider == stt_providers.GEMINI,
+            )
+        #: The reason is known once a model has answered (`Transcription`).
+        plan = await stt_media.sound_plan(job.attachments, folder=folder, reason="")
+        return replace(plan, unseen=None)
+    except request_limits.MediaRefused as exc:
+        raise SttRequestError(str(exc)) from None
+
+
+@dataclass
+class PreparedJob:
+    job: SttJob
+    #: Why the model gets only the sound of a video.
+    unseen: Optional[str] = None
+
+
+async def _prepared_job(
+    job: SttJob, *, folder: str, stack, user_id: int, status: dict
+) -> PreparedJob:
+    """JOB with its files as they will be sent, uploaded if they are too large.
+
+    STACK deletes the uploaded files when it unwinds.
+    """
+    async with SttProgress(**status) as progress:
+        if stt_models.total_size(job.attachments) > stt_models.REQUEST_MAX_BYTES:
+            progress.show("🎙 Preparing the files")
+        plan = await _media_plan(job, folder=folder)
+        job = replace(
+            job, attachments=plan.attachments, low_resolution=plan.low_resolution
+        )
+        if not plan.upload:
+            return PreparedJob(job, plan.unseen)
+        megabytes = stt_models.total_size(job.attachments) // request_limits.MB
+        progress.show(f"⬆️ Uploading {megabytes} MB to Google")
+        client = llm_util.create_genai_client(
+            job.api_key, user_id=user_id, proxy_p=True
+        )
+        try:
+            uploads = await stack.enter_async_context(
+                gemini_files.uploaded(
+                    stt_media.local_files(job.attachments), client=client
+                )
+            )
+            return PreparedJob(replace(job, uploads=tuple(uploads)), plan.unseen)
+        except gemini_files.UploadError:
+            progress.show("🎙 Extracting the sound")
+        try:
+            sound = await stt_media.sound_plan(
+                job.attachments, folder=folder, reason=stt_media.UPLOAD_FAILED
+            )
+        except request_limits.MediaRefused as exc:
+            raise SttRequestError(str(exc)) from None
+        return PreparedJob(
+            replace(job, attachments=sound.attachments), plan.unseen or sound.unseen
+        )
 
 
 async def run_stt_job(
     job: SttJob, *, user_id: int, status_message, italics_marker: str = "__"
 ) -> Transcription:
-    """Transcribes JOB, showing retry progress on STATUS_MESSAGE.
+    """Transcribes JOB, showing its progress on STATUS_MESSAGE.
 
-    Files too large for one request are replaced by their sound first.
+    A video is sent whole if the provider can take it (`stt_media`); if not, its
+    sound is, and the answer says why.
     """
+    videos = any(map(stt_media.is_video, job.attachments))
+    status = dict(status_message=status_message, italics_marker=italics_marker)
     with (
         ffmpeg.for_user(user_id),
         tempfile.TemporaryDirectory(prefix="stt_sound_") as folder,
     ):
-        unseen_video = False
-        if stt_models.total_size(job.attachments) > stt_models.REQUEST_MAX_BYTES:
-            async with SttProgress(
-                status_message, italics_marker=italics_marker
-            ) as progress:
-                progress.show("🎙 Extracting the sound")
-                try:
-                    fitted = await stt_models.fit_request(
-                        job.attachments, folder=folder
-                    )
-                except stt_models.FilesTooLargeError as exc:
-                    raise SttRequestError(str(exc)) from None
-            job = replace(job, attachments=fitted.attachments)
-            unseen_video = fitted.unseen_video
-        large = stt_models.total_size(job.attachments) > LARGE_REQUEST_BYTES
-        if large and _LARGE_REQUESTS.locked() and status_message is not None:
-            await _show_stt_status(
-                status_message,
-                f"{italics_marker}🎙 Waiting for another large request…{italics_marker}",
+        async with contextlib.AsyncExitStack() as stack:
+            prepared = await _prepared_job(
+                job, folder=folder, stack=stack, user_id=user_id, status=status
             )
-        async with _LARGE_REQUESTS if large else contextlib.nullcontext():
-            transcription = await _run_fitted_stt_job(
-                job,
-                user_id=user_id,
-                status_message=status_message,
-                italics_marker=italics_marker,
+            transcription = await _run_in_turn(
+                prepared.job, user_id=user_id, status=status
             )
-    if unseen_video:
-        note = f"{italics_marker}{UNSEEN_VIDEO_NOTE}{italics_marker}"
+    reason = prepared.unseen or transcription.sound_only
+    if videos and reason:
+        note = f"{italics_marker}{unseen_video_note(reason)}{italics_marker}"
         transcription = replace(transcription, text=f"{transcription.text}\n\n{note}")
     return transcription
+
+
+async def _run_in_turn(job: SttJob, *, user_id: int, status: dict) -> Transcription:
+    """Runs JOB; one that holds much media in memory waits for the others."""
+    size = 0 if job.uploads else stt_models.total_size(job.attachments)
+    large = size > LARGE_REQUEST_BYTES
+    marker = status["italics_marker"]
+    if large and _LARGE_REQUESTS.locked() and status["status_message"] is not None:
+        await _show_stt_status(
+            status["status_message"],
+            f"{marker}🎙 Waiting for another large request…{marker}",
+        )
+    async with _LARGE_REQUESTS if large else contextlib.nullcontext():
+        return await _run_fitted_stt_job(job, user_id=user_id, **status)
 
 
 async def _run_fitted_stt_job(
@@ -1095,6 +1183,7 @@ async def _run_fitted_stt_job(
             ),
             raw=raw,
             model_name=job.models[0],
+            sound_only="Antigravity takes no video",
         )
     # Route this request's Gemini traffic through GEMINI_SPECIAL_HTTP_PROXY if configured.
     # Honors the admin-only gate (may raise ProxyRestrictedException for blocked users).
@@ -1116,7 +1205,11 @@ async def _run_fitted_stt_job(
             )
             # Transcribe, cycling through fallback models on transient upstream errors.
             answer = await _transcribe_with_retry(
-                models=job.models, attachments=job.attachments, **retry
+                models=job.models,
+                attachments=job.attachments,
+                uploads=job.uploads,
+                low_resolution=job.low_resolution,
+                **retry,
             )
             if answer.silent:
                 try:
@@ -1174,6 +1267,12 @@ async def _run_fitted_stt_job(
         text="\n\n".join(parts),
         raw="\n\n".join(raws),
         model_name=" + ".join(model_names),
+        #: A silent video was read by the other model, which sees it.
+        sound_only=(
+            None
+            if any(map(stt_media.is_video, answer.silent))
+            else f"{stt_models.label_for(answer.model_name)} takes only sound"
+        ),
     )
 
 
@@ -1223,7 +1322,12 @@ async def _run_gpt_job(
     )
     if transcript.note:
         text += f"\n\n{italics_marker}{transcript.note}{italics_marker}"
-    return Transcription(text=text, raw=raw, model_name=label)
+    return Transcription(
+        text=text,
+        raw=raw,
+        model_name=label,
+        sound_only="GPT models take no video",
+    )
 
 
 def _log_transcription(event, *, model_name: str, raw: str) -> None:
@@ -1381,7 +1485,7 @@ def _job_title_generator(job: SttJob, user_id: int):
         proxy_url, _ = llm_util.get_proxy_config_or_error(user_id)
         token = llm_util.set_llm_gemini_proxy(proxy_url)
         try:
-            raw = await stt_providers.transcribe_vertex(
+            raw = await stt_providers.transcribe_google(
                 model="gemini/gemini-2.5-flash-lite",
                 attachments=[],
                 key=job.api_key,
@@ -2268,6 +2372,7 @@ async def _run_stoppable_media(event):
             to_await=llm_stt,
             cwd=cwd,
             max_bytes=None if admin else MEDIA_MAX_BYTES,
+            disk=DISK,
             reply_exc=False,
         )
 
@@ -2482,8 +2587,9 @@ async def guest_stt_handler(query):
                         cwd,
                         messages=media,
                         max_bytes=None if admin else MEDIA_MAX_BYTES,
+                        disk=DISK,
                     )
-            except request_limits.MediaTooLarge as e:
+            except request_limits.MediaRefused as e:
                 await answer.finalize(text=str(e))
             except Exception as e:
                 await llm_util.handle_llm_error(
@@ -2520,9 +2626,16 @@ async def import_older_preferences():
         logger.info("STT: copied the settings files of %d users", copied)
 
 
+async def remove_abandoned_downloads():
+    removed = await asyncio.to_thread(util.remove_abandoned_downloads)
+    if removed:
+        logger.info("STT: deleted %d download folders of a killed run", len(removed))
+
+
 # --- Initialization ---
 antigravity_login.register(borg)
 borg.loop.create_task(import_older_preferences())
+borg.loop.create_task(remove_abandoned_downloads())
 # Schedule the command menu setup to run on the bot's event loop upon loading.
 borg.loop.create_task(bot_util.register_bot_commands(borg, BOT_COMMANDS))
 borg.loop.create_task(register_guest_mode())

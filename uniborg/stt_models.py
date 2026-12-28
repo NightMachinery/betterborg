@@ -186,7 +186,7 @@ class AudioInputs:
     silent: list = field(default_factory=list)
 
 
-def _mime_type(attachment) -> str:
+def mime_type(attachment) -> str:
     try:
         return attachment.resolve_type() or ""
     except Exception:
@@ -196,10 +196,10 @@ def _mime_type(attachment) -> str:
 
 def has_sound(attachment) -> bool:
     """Whether ATTACHMENT is audio or video, judged by its type."""
-    return _mime_type(attachment).startswith(("audio/", "video/"))
+    return mime_type(attachment).startswith(("audio/", "video/"))
 
 
-async def _to_ogg_opus(
+async def to_ogg_opus(
     source: Path, target: Path, *, bitrate: str = AUDIO_BITRATE
 ) -> bool:
     """Converts SOURCE's audio track to mono Ogg Opus; False when it has none."""
@@ -232,7 +232,7 @@ def total_size(attachments) -> int:
     return sum(map(file_size, attachments))
 
 
-class FilesTooLargeError(Exception):
+class FilesTooLargeError(request_limits.MediaRefused):
     """The files do not fit one request, even as sound alone; for the user."""
 
     def __init__(self, *, limit: int):
@@ -271,11 +271,11 @@ async def fit_request(
             if not (attachment.path and has_sound(attachment)):
                 continue
             target = Path(folder) / f"{index}_{bitrate}.ogg"
-            if not await _to_ogg_opus(Path(attachment.path), target, bitrate=bitrate):
+            if not await to_ogg_opus(Path(attachment.path), target, bitrate=bitrate):
                 continue
             if target.stat().st_size >= file_size(attachment):
                 continue
-            unseen_video |= _mime_type(attachment).startswith("video/")
+            unseen_video |= mime_type(attachment).startswith("video/")
             fitted[index] = llm.Attachment(path=str(target), type="audio/ogg")
     if total_size(fitted) > max_bytes:
         raise FilesTooLargeError(limit=max_bytes)
@@ -288,7 +288,7 @@ async def ogg_opus_bytes(data: bytes) -> Optional[bytes]:
         source = Path(workdir) / "source.in"
         target = Path(workdir) / "target.ogg"
         source.write_bytes(data)
-        if not await _to_ogg_opus(source, target):
+        if not await to_ogg_opus(source, target):
             return None
         return target.read_bytes()
 
@@ -303,12 +303,12 @@ async def audio_inputs(attachments) -> AudioInputs:
     silent = []
     with tempfile.TemporaryDirectory(prefix="stt_audio_") as workdir:
         for index, attachment in enumerate(attachments):
-            mime_type = _mime_type(attachment)
-            if not mime_type.startswith(("audio/", "video/")):
+            kind = mime_type(attachment)
+            if not kind.startswith(("audio/", "video/")):
                 silent.append(attachment)
                 continue
-            if mime_type in PASSTHROUGH_AUDIO_TYPES:
-                audio.append(AudioInput(mime_type, attachment.content_bytes()))
+            if kind in PASSTHROUGH_AUDIO_TYPES:
+                audio.append(AudioInput(kind, attachment.content_bytes()))
                 continue
             if attachment.path:
                 source = Path(attachment.path)
@@ -316,7 +316,7 @@ async def audio_inputs(attachments) -> AudioInputs:
                 source = Path(workdir) / f"{index}.in"
                 source.write_bytes(attachment.content_bytes())
             target = Path(workdir) / f"{index}.ogg"
-            if not await _to_ogg_opus(source, target):
+            if not await to_ogg_opus(source, target):
                 silent.append(attachment)
                 continue
             audio.append(AudioInput("audio/ogg", target.read_bytes()))

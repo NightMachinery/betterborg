@@ -208,33 +208,55 @@ async def validate_key(provider: str, key: str) -> None:
         )
 
 
-async def transcribe_vertex(
-    *, model: str, attachments, key: str, prompt: str, schema
+async def transcribe_google(
+    *,
+    model: str,
+    attachments,
+    key: str,
+    prompt: str,
+    schema,
+    provider: str = VERTEX,
+    uploads=None,
+    low_resolution: bool = False,
 ) -> str:
+    """The answer of Gemini MODEL on AI Studio or Vertex AI, over its REST API.
+
+    UPLOADS are `gemini_files.UploadedFile`s, sent in place of ATTACHMENTS.
+    """
     parts = [{"text": prompt}]
-    for attachment in attachments:
-        parts.append(
-            {
-                "inlineData": {
-                    "mimeType": attachment.resolve_type() or "application/octet-stream",
-                    "data": base64.b64encode(attachment.content_bytes()).decode(
-                        "ascii"
-                    ),
+    if uploads:
+        for file in uploads:
+            parts.append(
+                {"fileData": {"mimeType": file.mime_type, "fileUri": file.uri}}
+            )
+    else:
+        for attachment in attachments:
+            parts.append(
+                {
+                    "inlineData": {
+                        "mimeType": attachment.resolve_type()
+                        or "application/octet-stream",
+                        "data": base64.b64encode(attachment.content_bytes()).decode(
+                            "ascii"
+                        ),
+                    }
                 }
-            }
-        )
+            )
+    config = {
+        "temperature": 0,
+        "responseMimeType": "application/json",
+        "responseJsonSchema": schema.model_json_schema(),
+    }
+    if low_resolution:
+        config["mediaResolution"] = "MEDIA_RESOLUTION_LOW"
     payload = await _post(
-        VERTEX,
+        provider,
         model,
         "generateContent",
         key,
         {
             "contents": [{"role": "user", "parts": parts}],
-            "generationConfig": {
-                "temperature": 0,
-                "responseMimeType": "application/json",
-                "responseJsonSchema": schema.model_json_schema(),
-            },
+            "generationConfig": config,
         },
     )
     text = "".join(
@@ -245,7 +267,8 @@ async def transcribe_vertex(
     )
     if not text.strip():
         raise RuntimeError(
-            "Vertex AI returned no transcription. Try another model with /model."
+            f"{PROVIDERS[provider].label} returned no transcription. "
+            "Try another model with /model."
         )
     return text
 
@@ -434,7 +457,7 @@ async def _gpt_parts(attachments) -> list[dict]:
     parts = []
     sounding = []
     for attachment in attachments:
-        mime_type = stt_models._mime_type(attachment)
+        mime_type = stt_models.mime_type(attachment)
         if mime_type.startswith("image/"):
             data = base64.b64encode(attachment.content_bytes()).decode("ascii")
             parts.append(

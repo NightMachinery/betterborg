@@ -83,6 +83,34 @@ transcript filename generation stay on that job's provider.
 The AI Studio admin key-rotation behavior is preserved. Vertex always uses
 the caller's saved Vertex key.
 
+## Large and long files
+
+The model gets the whole video whenever it can (`uniborg/stt_media.py`):
+
+1. **Up to 70 MB together** (`stt_models.REQUEST_MAX_BYTES`): the files travel inside the
+   request, on AI Studio and on Vertex.
+2. **Larger, on Google AI Studio**: the files are uploaded with the Gemini Files API
+   (`uniborg/gemini_files.py`) and deleted right after the request, also when it fails or
+   is cancelled. Google takes [2 GB per file and 20 GB per project](https://ai.google.dev/gemini-api/docs/files),
+   at no cost, and deletes files after 48 hours if the bot could not. The SDK reads
+   the file in pieces of 8 MB.
+3. **Long videos**: above about 57 minutes in total (290 tokens a second) videos are sent at
+   a [low media resolution](https://ai.google.dev/gemini-api/docs/media-resolution)
+   (102 tokens a second), which fits about 2 hours and 40 minutes. The rates are the
+   highest of the menu's models, at one frame per second; for Gemini 3 and later the
+   default resolution of videos is already the low one.
+
+Only the sound is sent, and a line under the transcript says why, when
+
+- the videos are too long even at the low resolution (the longest go first),
+- a file is above 2 GB, or in a format Google does not read, such as Matroska,
+- the provider is Vertex AI and the files are above 70 MB, since it has no uploads,
+- the upload fails, or
+- the model takes no video at all: 3.5 Transcribe, GPT and Antigravity.
+
+A video without sound that cannot be sent is refused with the reason. If the sound
+itself is above 70 MB, it is uploaded too, or made smaller where there are no uploads.
+
 ## Vertex AI models
 
 Vertex offers Auto and every model: Flash Latest, Flash Lite Latest, 3.8, 3.7,

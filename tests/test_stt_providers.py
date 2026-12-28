@@ -148,7 +148,7 @@ class ProviderWorkflowTests(unittest.IsolatedAsyncioTestCase):
 
         async def run():
             with (
-                patch.object(stt_providers, "transcribe_vertex", vertex),
+                patch.object(stt_providers, "transcribe_google", vertex),
                 patch.object(
                     stt.redis_util, "get_and_renew", AsyncMock(return_value=None)
                 ),
@@ -432,7 +432,7 @@ class ProviderWorkflowTests(unittest.IsolatedAsyncioTestCase):
         with (
             patch.object(
                 stt_providers,
-                "transcribe_vertex",
+                "transcribe_google",
                 AsyncMock(return_value='{"transcription":"hello"}'),
             ) as call,
             patch.object(stt.redis_util, "get_and_renew", AsyncMock(return_value=None)),
@@ -458,7 +458,7 @@ class ProviderWorkflowTests(unittest.IsolatedAsyncioTestCase):
             }
         )
         with patch.object(
-            stt_providers, "transcribe_vertex", AsyncMock(return_value=raw)
+            stt_providers, "transcribe_google", AsyncMock(return_value=raw)
         ) as call:
             result = await generator("transcript")
         self.assertEqual(result.title, "Test")
@@ -469,7 +469,7 @@ class ProviderWorkflowTests(unittest.IsolatedAsyncioTestCase):
         with (
             patch.object(
                 stt_providers,
-                "transcribe_vertex",
+                "transcribe_google",
                 AsyncMock(
                     side_effect=[
                         stt_providers.ProviderError("vertex", 404),
@@ -509,7 +509,7 @@ class ProviderWorkflowTests(unittest.IsolatedAsyncioTestCase):
             patch.object(
                 stt_models, "transcribe", AsyncMock(return_value="hello")
             ) as speech,
-            patch.object(stt_providers, "transcribe_vertex", AsyncMock()) as media,
+            patch.object(stt_providers, "transcribe_google", AsyncMock()) as media,
         ):
             answer = await stt._transcribe_with_retry(
                 models=["gemini/gemini-3.5-transcribe"],
@@ -610,7 +610,7 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
             ]
         }
         text, calls = await self.request(
-            lambda: stt_providers.transcribe_vertex(
+            lambda: stt_providers.transcribe_google(
                 model="gemini/gemini-3.5-flash",
                 attachments=[attachment],
                 key="synthetic-key",
@@ -730,7 +730,7 @@ class VertexAutoTests(unittest.IsolatedAsyncioTestCase):
         with (
             patch.object(
                 stt_providers,
-                "transcribe_vertex",
+                "transcribe_google",
                 AsyncMock(side_effect=[REFUSED_ON_VERTEX, REFUSED_ON_VERTEX]),
             ) as media,
             patch.object(stt_models, "transcribe", AsyncMock()) as speech,
@@ -758,7 +758,7 @@ class VertexAutoTests(unittest.IsolatedAsyncioTestCase):
         with (
             patch.object(
                 stt_providers,
-                "transcribe_vertex",
+                "transcribe_google",
                 AsyncMock(side_effect=[REFUSED_ON_VERTEX, REFUSED_ON_VERTEX]),
             ) as media,
             patch.object(stt_models, "audio_inputs", AsyncMock(return_value=sound)),
