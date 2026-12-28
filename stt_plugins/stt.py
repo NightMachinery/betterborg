@@ -13,7 +13,14 @@ from uniborg import bot_util
 from uniborg import prompts, stt_models
 from uniborg import antigravity, antigravity_telegram
 from uniborg import gemini_files, stt_media, stt_preferences, stt_providers
-from uniborg import chatgpt_plan, codex_aliases, key_sharing, key_usage, llm_chat_config
+from uniborg import (
+    chatgpt_plan,
+    codex_aliases,
+    codex_util,
+    key_sharing,
+    key_usage,
+    llm_chat_config,
+)
 from uniborg import openai_providers
 from uniborg import ffmpeg, redaction, request_limits
 from uniborg.constants import (
@@ -815,6 +822,22 @@ class SttJob:
             stt_providers.VERTEX,
         ) and not stt_models.is_speech_model(self.models[0])
 
+    def reads_video_here(self) -> bool:
+        """Whether the model reads the videos from this disk (`gpt_video`)."""
+        return self.provider == stt_providers.OPENAI and codex_util.sees_video(
+            self.models[0]
+        )
+
+    def request_bytes(self) -> int:
+        """The bytes of the files that the bot holds in memory for its request."""
+        if self.uploads:
+            return 0
+        return stt_models.total_size(
+            each
+            for each in self.attachments
+            if not (self.reads_video_here() and stt_media.is_video(each) and each.path)
+        )
+
     def shows_visuals(self, attachments=None) -> bool:
         """Whether to show the visual description for ATTACHMENTS (default: all)."""
         return self.visuals == VISUALS_SHOWN and not _audio_only(
@@ -1054,6 +1077,13 @@ async def _media_plan(job: SttJob, *, folder: str) -> stt_media.MediaPlan:
                 folder=folder,
                 uploads=job.provider == stt_providers.GEMINI,
             )
+        if job.provider == stt_providers.OPENAI:
+            #: Which model the alias points at decides whether it sees video.
+            await codex_aliases.load()
+            if job.reads_video_here():
+                return await stt_media.videos_on_disk_plan(
+                    job.attachments, folder=folder
+                )
         #: The reason is known once a model has answered (`Transcription`).
         plan = await stt_media.sound_plan(job.attachments, folder=folder, reason="")
         return replace(plan, unseen=None)
@@ -1139,8 +1169,7 @@ async def run_stt_job(
 
 async def _run_in_turn(job: SttJob, *, user_id: int, status: dict) -> Transcription:
     """Runs JOB; one that holds much media in memory waits for the others."""
-    size = 0 if job.uploads else stt_models.total_size(job.attachments)
-    large = size > LARGE_REQUEST_BYTES
+    large = job.request_bytes() > LARGE_REQUEST_BYTES
     marker = status["italics_marker"]
     if large and _LARGE_REQUESTS.locked() and status["status_message"] is not None:
         await _show_stt_status(
@@ -1329,7 +1358,11 @@ async def _run_gpt_job(
         text=text,
         raw=raw,
         model_name=label,
-        sound_only="GPT models take no video",
+        sound_only=(
+            transcript.unseen_video
+            if job.reads_video_here()
+            else f"{label} takes no video"
+        ),
     )
 
 

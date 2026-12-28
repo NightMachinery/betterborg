@@ -23,7 +23,15 @@ from PIL import Image
 
 from codexsub import limits as _limits, usage as _usage
 from uniborg import prompts
-from uniborg import chatgpt_plan, codex_aliases, codex_device, codex_pool, openai_providers, stream_driver, util
+from uniborg import (
+    chatgpt_plan,
+    codex_aliases,
+    codex_device,
+    codex_pool,
+    openai_providers,
+    stream_driver,
+    util,
+)
 from uniborg.constants import OPENAI_CODEX_LUNA_RESERVE
 
 CODEX_MODEL_PREFIX = "openai-codex/"
@@ -51,6 +59,10 @@ class CodexResponse:
     previews_delivered: int = 0
     images_delivered: int = 0
     usage: Optional[TokenUsage] = None
+    #: Why the model got only the sound of a video, if so, and whether there was
+    #: a video without any (`gpt_video`).
+    unseen_video: Optional[str] = None
+    silent_video: bool = False
 
     @property
     def has_image(self) -> bool:
@@ -292,6 +304,18 @@ def hears_audio(model: Optional[str]) -> bool:
     return codex_aliases.slug_hears_audio(responses_model_name(model))
 
 
+def sees_video(model: Optional[str]) -> bool:
+    """MODEL, a Responses or provider-neutral GPT id, has the `video_read` tool.
+
+    Only the OpenAI API offers it the tool (`stream_codex_response`).
+    """
+    if openai_providers.is_neutral_gpt(model):
+        model = openai_providers.backend_model(model, openai_providers.CODEX)
+    if not is_responses_model(model):
+        return False
+    return codex_aliases.slug_sees_video(responses_model_name(model))
+
+
 # --- Audio input ---
 
 #: The audio types the Responses API takes (OpenAI's audio understanding
@@ -376,6 +400,20 @@ def _token_usage(response) -> Optional[TokenUsage]:
         input_tokens=count(_field(usage, "input_tokens")),
         cached_input_tokens=count(_field(details, "cached_tokens")),
         output_tokens=count(_field(usage, "output_tokens")),
+    )
+
+
+def _added_usage(
+    before: Optional[TokenUsage], usage: Optional[TokenUsage]
+) -> Optional[TokenUsage]:
+    """The sum of what the rounds of one answer used."""
+    if before is None or usage is None:
+        return usage or before
+    return TokenUsage(
+        *(
+            a + b
+            for a, b in zip(dataclasses.astuple(before), dataclasses.astuple(usage))
+        )
     )
 
 
@@ -585,6 +623,9 @@ def _tool_call_event(stream_event) -> bool:
 
 def _content_part_to_codex(part: dict) -> Optional[dict]:
     part_type = part.get("type")
+    if part_type == "input_video_reference":
+        return dict(part)
+
     if part_type == "text":
         text = part.get("text") or ""
         return {"type": "input_text", "text": text} if text else None
@@ -673,8 +714,62 @@ def messages_to_codex(messages: list[dict]) -> tuple[str, list[dict]]:
     return "\n\n".join(instructions), codex_messages
 
 
+#: Refusals of a request as such, which the same request without videos may pass.
+_REFUSED_STATUSES = (400, 404, 413, 415, 422)
+
+
+def _video_refused(exc: CodexStreamError) -> bool:
+    from uniborg import gpt_video
+
+    if exc.response.text or exc.response.has_image or exc.usage_limit is not None:
+        return False
+    cause = exc.__cause__
+    return isinstance(cause, gpt_video.VideoError) or (
+        getattr(cause, "status_code", None) in _REFUSED_STATUSES
+    )
+
+
 async def stream_codex_response(**kwargs) -> CodexResponse:
-    """One Responses request; see `_stream_codex_response` for the arguments.
+    """One answer; see `_stream_codex_response` for the arguments.
+
+    Videos in the messages (`gpt_video`) are shown to a model that can read
+    them, through the OpenAI API. Elsewhere, or if the API refuses them, the
+    model gets only their sound, and `unseen_video` of the response says why.
+    """
+    from uniborg import gpt_video, redaction
+
+    unseen = None
+    if not sees_video(kwargs["model"]):
+        unseen = gpt_video.MODEL_WITHOUT_VIDEO
+    elif kwargs.get("api_key") is None:
+        unseen = gpt_video.SUBSCRIPTION_WITHOUT_VIDEO
+    async with gpt_video.prepared(kwargs["messages"], unseen=unseen) as videos:
+        kwargs["messages"] = videos.messages
+        unseen = videos.unseen
+        if videos.reader is None:
+            response = await _route_codex_response(**kwargs)
+        else:
+            try:
+                response = await _route_codex_response(
+                    **kwargs, video_reader=videos.reader
+                )
+            except CodexStreamError as exc:
+                if not _video_refused(exc):
+                    raise
+                logger.warning(
+                    "A GPT backend refused a video: %s",
+                    redaction.describe(exc, secrets=(kwargs.get("api_key"),)),
+                )
+                unseen = gpt_video.REFUSED
+                kwargs["messages"] = videos.heard_messages
+                response = await _route_codex_response(**kwargs)
+        response.unseen_video = unseen
+        response.silent_video = videos.silent
+        return response
+
+
+async def _route_codex_response(**kwargs) -> CodexResponse:
+    """One Responses request on the account that is due.
 
     Without API_KEY or a preview plan token, it runs on a Codex pool: the
     shared one, or the personal pool of CODEX_OWNER (a user id) when given.
@@ -729,9 +824,11 @@ async def stream_codex_response(**kwargs) -> CodexResponse:
                 CodexResponse(text=""),
             )
         last_error = CodexStreamError(
-            "Every shared Codex account is over its usage limit."
-            if owner is None
-            else "Every ChatGPT account you linked has reached its usage limit.",
+            (
+                "Every shared Codex account is over its usage limit."
+                if owner is None
+                else "Every ChatGPT account you linked has reached its usage limit."
+            ),
             CodexResponse(text=""),
             usage_limit=CodexUsageLimit(),
         )
@@ -768,6 +865,7 @@ async def _stream_codex_response(
     plan_account_id: Optional[str] = None,
     codex_account: Optional[str] = None,
     codex_owner: Optional[int] = None,
+    video_reader=None,
 ) -> CodexResponse:
     """Deliver images serially; callback success means Telegram accepted the image.
 
@@ -780,6 +878,10 @@ async def _stream_codex_response(
     Callback failures stop this request without retrying generation. Cancellation
     propagates after resource cleanup; already-delivered images remain intact.
     With `response_message` None, the text is collected without partial edits.
+
+    VIDEO_READER (`gpt_video.Reader`) answers the model's questions about the
+    videos of MESSAGES. Each round of answers is a request of its own, which
+    repeats what came before, as nothing is stored at OpenAI.
     """
     if plan_account_id is not None or codex_owner is not None:
         # The bot has no dispatcher for local or custom tools. Build the list
@@ -790,6 +892,8 @@ async def _stream_codex_response(
             tools.append({"type": "web_search"})
         if "image_generation" in kinds and image_callback is not None:
             tools.append({"type": "image_generation", "partial_images": 3})
+    from uniborg import gpt_video
+
     instructions, input_messages = messages_to_codex(messages)
     kwargs = prepare_codex_response_kwargs(
         model=model,
@@ -799,6 +903,11 @@ async def _stream_codex_response(
         tools=tools,
         prompt_cache_key=prompt_cache_key,
     )
+    if video_reader is not None:
+        video_reader.reset()
+        kwargs["tools"] = [*(tools or ()), gpt_video.TOOL]
+        kwargs["include"] = ["reasoning.encrypted_content"]
+        kwargs["parallel_tool_calls"] = False
     result = CodexResponse(text="")
     previews_seen = set()
     images_seen = set()
@@ -811,6 +920,8 @@ async def _stream_codex_response(
     usage_limit = None
     gate_p = False
     tool_called_p = False
+    round_number = 0
+    output_items = {}
     if (
         openai_providers.is_chatgpt_plan_model(model)
         and not plan_token
@@ -819,7 +930,11 @@ async def _stream_codex_response(
         raise CodexStreamError(chatgpt_plan.CONNECT_NEEDED, result)
 
     def text_key(item_id, output_index, content_index):
-        return (item_id if item_id is not None else output_index, content_index)
+        return (
+            round_number,
+            item_id if item_id is not None else output_index,
+            content_index,
+        )
 
     def add_text(key, text, *, delta=False):
         if not text:
@@ -859,6 +974,10 @@ async def _stream_codex_response(
             result.previews_delivered += 1
 
     async def consume_item(item, output_index):
+        if video_reader is not None:
+            output_items[output_index] = (
+                item if isinstance(item, dict) else item.to_dict(mode="json")
+            )
         item_id = _field(item, "id")
         if _field(item, "type") == "image_generation_call":
             if _field(item, "status") not in (None, "completed"):
@@ -893,84 +1012,118 @@ async def _stream_codex_response(
                 )
             client = await _create_async_client(max_retries=0, plan_token=plan_token)
         gate_p = codex_account is not None and _through_gate(client)
-        if gate_p:
-            wait = asyncio.timeout(GATE_ANSWER_SECONDS)
-            client = _ending_wait_on_answer(client, wait)
-            stream = await _gate_stream(client, kwargs, wait=wait)
-        else:
-            stream = await client.responses.create(**kwargs)
-        async for stream_event in stream:
-            event_type = _field(stream_event, "type")
-            tool_called_p = tool_called_p or _tool_call_event(stream_event)
-            if event_type in ("response.output_text.delta", "response.refusal.delta"):
-                key = text_key(
-                    _field(stream_event, "item_id"),
-                    _field(stream_event, "output_index"),
-                    _field(stream_event, "content_index", 0),
-                )
-                add_text(key, _field(stream_event, "delta"), delta=True)
-                #: Even for an empty delta, so the pace is checked per event.
-                await editor.show(result.text)
-            elif event_type in ("response.output_text.done", "response.refusal.done"):
-                key = text_key(
-                    _field(stream_event, "item_id"),
-                    _field(stream_event, "output_index"),
-                    _field(stream_event, "content_index", 0),
-                )
-                add_text(
-                    key, _field(stream_event, "text") or _field(stream_event, "refusal")
-                )
-            elif event_type == "response.image_generation_call.partial_image":
-                preview_index = _field(stream_event, "partial_image_index")
-                if preview_index is None:
-                    raise ValueError("Codex image preview is missing its index.")
-                await deliver_image(
-                    _field(stream_event, "item_id"),
-                    _field(stream_event, "partial_image_b64"),
-                    preview_index,
-                )
-            elif event_type == "response.output_item.done":
-                await consume_item(
-                    _field(stream_event, "item"), _field(stream_event, "output_index")
-                )
-            elif event_type in (
-                "response.completed",
-                "response.failed",
-                "response.incomplete",
-            ):
-                response = _field(stream_event, "response")
-                result.finish_reason = _field(response, "status")
-                result.usage = _token_usage(response)
-                # Preserve any completed outputs even when the response later fails.
-                for index, item in enumerate(_field(response, "output", []) or []):
-                    if _field(item, "status") in (None, "completed"):
-                        await consume_item(item, index)
-                if event_type != "response.completed" or result.finish_reason not in (
-                    None,
-                    "completed",
-                ):
-                    if plan_token is not None:
-                        error = _field(response, "error")
-                        raise chatgpt_plan.PlanError(
-                            chatgpt_plan.request_error(_field(error, "code"))
-                        )
-                    raise RuntimeError(
-                        f"Codex response ended with {result.finish_reason or event_type}."
-                    )
-                completed = True
-            elif event_type == "error":
-                #: A plain RuntimeError here; raising CodexStreamError inside the
-                #: try would be re-wrapped below and duplicate the message.
-                usage_limit = parse_usage_limit(stream_event)
-                if plan_token is not None:
-                    raise chatgpt_plan.PlanError(
-                        chatgpt_plan.request_error(_field(stream_event, "code"))
-                    )
-                raise RuntimeError(_stream_error_message(stream_event))
-        if not completed:
+        while True:
             if gate_p:
-                raise httpx.RemoteProtocolError("The Codex gate ended the stream.")
-            raise RuntimeError("Codex stream ended before response completion.")
+                wait = asyncio.timeout(GATE_ANSWER_SECONDS)
+                client = _ending_wait_on_answer(client, wait)
+                stream = await _gate_stream(client, kwargs, wait=wait)
+            else:
+                stream = await client.responses.create(**kwargs)
+            async for stream_event in stream:
+                event_type = _field(stream_event, "type")
+                tool_called_p = tool_called_p or _tool_call_event(stream_event)
+                if event_type in (
+                    "response.output_text.delta",
+                    "response.refusal.delta",
+                ):
+                    key = text_key(
+                        _field(stream_event, "item_id"),
+                        _field(stream_event, "output_index"),
+                        _field(stream_event, "content_index", 0),
+                    )
+                    add_text(key, _field(stream_event, "delta"), delta=True)
+                    #: Even for an empty delta, so the pace is checked per event.
+                    await editor.show(result.text)
+                elif event_type in (
+                    "response.output_text.done",
+                    "response.refusal.done",
+                ):
+                    key = text_key(
+                        _field(stream_event, "item_id"),
+                        _field(stream_event, "output_index"),
+                        _field(stream_event, "content_index", 0),
+                    )
+                    add_text(
+                        key,
+                        _field(stream_event, "text") or _field(stream_event, "refusal"),
+                    )
+                elif event_type == "response.image_generation_call.partial_image":
+                    preview_index = _field(stream_event, "partial_image_index")
+                    if preview_index is None:
+                        raise ValueError("Codex image preview is missing its index.")
+                    await deliver_image(
+                        _field(stream_event, "item_id"),
+                        _field(stream_event, "partial_image_b64"),
+                        preview_index,
+                    )
+                elif event_type == "response.output_item.done":
+                    await consume_item(
+                        _field(stream_event, "item"),
+                        _field(stream_event, "output_index"),
+                    )
+                elif event_type in (
+                    "response.completed",
+                    "response.failed",
+                    "response.incomplete",
+                ):
+                    response = _field(stream_event, "response")
+                    result.finish_reason = _field(response, "status")
+                    result.usage = _added_usage(result.usage, _token_usage(response))
+                    # Preserve any completed outputs even when the response later fails.
+                    for index, item in enumerate(_field(response, "output", []) or []):
+                        if _field(item, "status") in (None, "completed"):
+                            await consume_item(item, index)
+                    if (
+                        event_type != "response.completed"
+                        or result.finish_reason
+                        not in (
+                            None,
+                            "completed",
+                        )
+                    ):
+                        if plan_token is not None:
+                            error = _field(response, "error")
+                            raise chatgpt_plan.PlanError(
+                                chatgpt_plan.request_error(_field(error, "code"))
+                            )
+                        raise RuntimeError(
+                            f"Codex response ended with {result.finish_reason or event_type}."
+                        )
+                    completed = True
+                elif event_type == "error":
+                    #: A plain RuntimeError here; raising CodexStreamError inside the
+                    #: try would be re-wrapped below and duplicate the message.
+                    usage_limit = parse_usage_limit(stream_event)
+                    if plan_token is not None:
+                        raise chatgpt_plan.PlanError(
+                            chatgpt_plan.request_error(_field(stream_event, "code"))
+                        )
+                    raise RuntimeError(_stream_error_message(stream_event))
+            if not completed:
+                if gate_p:
+                    raise httpx.RemoteProtocolError("The Codex gate ended the stream.")
+                raise RuntimeError("Codex stream ended before response completion.")
+            calls = video_reader.calls(output_items.values()) if video_reader else ()
+            if not calls:
+                break
+            round_number += 1
+            if round_number > gpt_video.MAX_ROUNDS:
+                raise gpt_video.VideoError("The model kept reading the video.")
+            await stream.close()
+            if gate_p:
+                #: The next round waits for the gate with a client of its own.
+                await client.close()
+            answers = [await video_reader.answer(call) for call in calls]
+            replayed = [
+                video_reader.replayed(output_items[index])
+                for index in sorted(output_items)
+            ]
+            kwargs["input"] = [*kwargs["input"], *replayed, *answers]
+            #: What it said on the way there is not the answer.
+            text_parts.clear()
+            output_items.clear()
+            result.text = ""
+            completed = False
         if not result.text.strip() and not result.has_image:
             raise RuntimeError("Codex returned an empty result (no text or images).")
         return result
@@ -978,11 +1131,16 @@ async def _stream_codex_response(
         if plan_token is not None:
             if plan_account_id is not None:
                 if getattr(exc, "status_code", None) in (401, 403):
-                    raise CodexStreamError(codex_device.CONNECT_NEEDED, result) from None
+                    raise CodexStreamError(
+                        codex_device.CONNECT_NEEDED, result
+                    ) from None
                 if usage_limit is not None or parse_usage_limit(exc) is not None:
-                    raise CodexStreamError("Your Codex plan has reached its usage limit.", result) from None
+                    raise CodexStreamError(
+                        "Your Codex plan has reached its usage limit.", result
+                    ) from None
             message = (
-                str(exc) if isinstance(exc, chatgpt_plan.PlanError)
+                str(exc)
+                if isinstance(exc, chatgpt_plan.PlanError)
                 else chatgpt_plan.request_error(
                     getattr(exc, "code", None), status=getattr(exc, "status_code", None)
                 )

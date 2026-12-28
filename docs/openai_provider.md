@@ -208,8 +208,6 @@ correctly.
   to mono Ogg Opus with ffmpeg first (`codex_util.responses_audio`).
 - A recording may last 20 minutes; a request may carry 64 MiB of decoded
   audio, earlier turns included. Longer audio gets the API's error.
-- Video is not sent: the API reads video only through its hosted `video_read`
-  tool from uploaded files, which the bot does not use.
 - OpenRouter gets no audio: its catalog listed no audio input for the GPT
   families (checked 2026-11-01), and its audio format is untested. A model
   that cannot hear still sends audio links to Gemini Flash (the audio URL
@@ -217,6 +215,31 @@ correctly.
 
 The STT bot's OpenAI GPT provider uses the same path; see
 [stt_models.md](stt_models.md).
+
+## Video
+
+GPT-6.3 Astra (`codex_aliases.VIDEO_INPUT_SINCE`) sees videos **with an OpenAI API
+key**, in the chat and in Transcribe. The model has a tool,
+[`video_read`](https://developers.openai.com/api/docs/guides/tools-video-understanding),
+and asks for the parts of a video that it wants to see. The bot uses its client mode
+(`uniborg/gpt_video.py`): it cuts the frames out of its own file with ffmpeg and sends
+them as JPEG. Nothing is uploaded or stored (`store: false`), so there is nothing to
+delete, and the size of the file does not matter.
+
+- **Sound** goes along whole, as `input_audio`, so that a transcript misses nothing.
+  The API takes 20 minutes of it. In the chat, a model asks for the parts of a longer
+  video that it wants to hear, 20 minutes in total; Transcribe refuses such a video and
+  names Google AI Studio.
+- **Limits** of one answer: 200 frames, 100 per read, 40 MB of frames, 30 reads. The
+  model is told when it reaches one, and answers with what it has. A 768x432 frame
+  costs about 400 input tokens, and every read is a request that repeats the earlier
+  ones (mostly at the cached price).
+- **A ChatGPT subscription** (the shared Codex accounts or a user's own plan) takes no
+  video: the Codex backend answered "Unsupported tool type: video_read" on 2026-12-28.
+  The model gets the sound, and the user is told why. The same happens when the API
+  refuses a video.
+- Only the fakes in `tests/test_gpt_video.py` have exercised the frames so far; no
+  request with an API key has been made.
 
 ## Migration
 

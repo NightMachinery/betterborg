@@ -329,11 +329,10 @@ image-generation toggle. Other Gemini-specific tools are not mapped.
 
 ## Attachment handling
 
-Codex requests are sent through the OpenAI Responses API. Betterborg only
-forwards image attachments as `input_image` parts for Codex models; non-image
-binary attachments such as videos, audio, PDFs, stickers, and unknown MIME types
-are skipped before the request is sent. Inline data URLs are validated to ensure
-they use an `image/*` MIME type.
+Codex requests are sent through the OpenAI Responses API. Images go as `input_image`
+parts. A model that hears audio gets audio files and the sound of videos; Codex takes
+no video itself ("Audio" and "Video" in [openai_provider.md](openai_provider.md)).
+Other files, such as PDFs and stickers, are skipped before the request is sent.
 
 ## Prompt caching
 

@@ -199,7 +199,7 @@ from uniborg.llm_models import DEFAULT_REASONING_EFFORT, ModelSpec
 
 # Redis utilities for smart context state persistence
 from uniborg import redis_util
-from uniborg import public_http, redaction, request_limits
+from uniborg import gpt_video, public_http, redaction, request_limits
 from uniborg import common_util
 from uniborg import topics
 from uniborg import codex_aliases
@@ -5306,6 +5306,8 @@ def get_model_capabilities(model: str) -> Dict[str, bool]:
         #: OpenRouter's audio path is untested, so it gets none.
         capabilities["vision"] = True
         capabilities["audio_input"] = codex_util.hears_audio(model)
+        #: `gpt_video` shows it, or sends its sound and says why.
+        capabilities["video_input"] = codex_util.sees_video(model)
         return capabilities
     try:
         capabilities["vision"] = litellm.supports_vision(model)
@@ -5361,7 +5363,7 @@ def _plan_capabilities(
     """CAPABILITIES of the ChatGPT plan MODEL for USER_ID.
 
     Only a device-linked plan reaches the Codex backend, which takes images,
-    and audio for a model that hears it.
+    and audio and video for a model that takes them.
     """
     if openai_providers.is_chatgpt_plan_model(model) and chatgpt_plan.device_linked(
         user_id
@@ -5370,6 +5372,7 @@ def _plan_capabilities(
             **capabilities,
             "vision": True,
             "audio_input": codex_util.hears_audio(model),
+            "video_input": codex_util.sees_video(model),
         }
     return capabilities
 
@@ -15289,6 +15292,13 @@ async def _generate_response(req: GenerationRequest) -> GenerationResult:
             finish_reason = codex_response.finish_reason
             has_image = codex_response.has_image
             usage = codex_response.usage
+            if codex_response.unseen_video:
+                warnings.append(
+                    gpt_video.unseen_note(
+                        codex_response.unseen_video,
+                        silent=codex_response.silent_video,
+                    )
+                )
             if is_chatgpt_plan_p and usage is not None:
                 warnings.append(
                     f"ChatGPT plan: {usage.input_tokens:,} input tokens "

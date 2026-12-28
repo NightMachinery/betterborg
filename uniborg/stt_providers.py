@@ -18,7 +18,9 @@ from uniborg import (
     chatgpt_plan,
     codex_aliases,
     codex_util,
+    ffmpeg,
     gemini_providers,
+    gpt_video,
     key_sharing,
     key_usage,
     openai_providers,
@@ -401,6 +403,8 @@ class GptTranscript:
     #: The model id on that backend.
     model: Optional[str] = None
     usage: Optional[codex_util.TokenUsage] = None
+    #: Why the model got only the sound of a video, if so.
+    unseen_video: Optional[str] = None
 
 
 async def gpt_route(
@@ -448,11 +452,15 @@ async def gpt_route(
     )
 
 
-async def _gpt_parts(attachments) -> list[dict]:
+GPT_VIDEO_TOO_LONG = (
+    f"GPT hears at most {gpt_video.SOUND_MAX_SECONDS // 60} minutes of sound per "
+    "request. Send a shorter part, or choose Google AI Studio with /provider."
+)
+
+async def _gpt_parts(attachments, *, sees_video: bool = False) -> list[dict]:
     """Chat-format parts for ATTACHMENTS: their sound as audio, images as images.
 
-    Video is heard, not seen: the Responses API reads video only through a
-    hosted tool and uploaded files.
+    With SEES_VIDEO, a video file stays one, for `gpt_video`.
     """
     parts = []
     sounding = []
@@ -466,6 +474,11 @@ async def _gpt_parts(attachments) -> list[dict]:
                     "image_url": {"url": f"data:{mime_type};base64,{data}"},
                 }
             )
+        elif sees_video and attachment.path and mime_type.startswith("video/"):
+            info = await ffmpeg.video_info(attachment.path)
+            if info and info.has_audio and info.seconds > gpt_video.SOUND_MAX_SECONDS:
+                raise GptTranscriptionError(GPT_VIDEO_TOO_LONG)
+            parts.append(gpt_video.local_part(attachment.path, look=True))
         elif stt_models.has_sound(attachment):
             sounding.append(attachment)
     if sounding:
@@ -512,9 +525,12 @@ async def transcribe_gpt(
             f"{gpt_label(route.model)} cannot hear audio. "
             "Choose a Gemini provider with /provider."
         )
+    parts = await _gpt_parts(
+        attachments, sees_video=codex_util.sees_video(route.model)
+    )
     messages = [
         {"role": "system", "content": json_prompt(prompt, schema)},
-        {"role": "user", "content": await _gpt_parts(attachments)},
+        {"role": "user", "content": parts},
     ]
 
     async def respond(backend, *, payer_id=None, **credentials):
@@ -528,6 +544,11 @@ async def transcribe_gpt(
             max_retries=0,
             **credentials,
         )
+        if response.unseen_video and response.silent_video:
+            raise GptTranscriptionError(
+                "I cannot transcribe this video: it has no sound, and "
+                f"{response.unseen_video}."
+            )
         return GptTranscript(
             response.text,
             note,
@@ -535,6 +556,7 @@ async def transcribe_gpt(
             backend=backend,
             model=model,
             usage=response.usage,
+            unseen_video=response.unseen_video,
         )
 
     last_error = None

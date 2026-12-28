@@ -125,6 +125,19 @@ def slug_hears_audio(slug: Optional[str]) -> bool:
     return since is not None and _version(slug) >= since
 
 
+#: The first version of each family with the `video_read` tool. OpenAI's video guide
+#: (read 2026-12-28): "Only GPT-6.3 Astra currently supports video understanding."
+#: The catalog's `input_modalities` do not tell.
+VIDEO_INPUT_SINCE: Dict[str, Tuple[int, ...]] = {"astra": (6, 3)}
+
+
+def slug_sees_video(slug: Optional[str]) -> bool:
+    """Whether the catalog slug SLUG can read videos with the `video_read` tool."""
+    match = _SLUG_RE.match(slug or "")
+    since = VIDEO_INPUT_SINCE.get(match["name"]) if match else None
+    return since is not None and _version(slug) >= since
+
+
 #: codexsub's resolver reads only a family's `name` and `pinned_levels`.
 latest_entry = _catalog.latest_entry
 resolve_entry = _catalog.resolve_entry

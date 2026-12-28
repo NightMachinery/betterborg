@@ -172,6 +172,19 @@ async def sound_plan(
     )
 
 
+async def videos_on_disk_plan(attachments, *, folder: Union[str, Path]) -> MediaPlan:
+    """ATTACHMENTS for a model that reads the videos from here (`gpt_video`).
+
+    Only the other files travel in the request, the largest as less sound.
+    """
+    files = list(attachments)
+    others = [i for i, each in enumerate(files) if not (is_video(each) and each.path)]
+    fitted = await sound_plan([files[i] for i in others], folder=folder, reason="")
+    for index, attachment in zip(others, fitted.attachments):
+        files[index] = attachment
+    return MediaPlan(attachments=files)
+
+
 def local_files(attachments) -> list:
     """ATTACHMENTS for `gemini_files.uploaded`."""
     return [
