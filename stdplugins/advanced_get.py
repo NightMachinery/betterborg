@@ -6,7 +6,6 @@ from pathlib import Path
 import uuid
 import subprocess
 import time
-import traceback
 from dataclasses import dataclass
 from typing import Any, Callable, Optional
 from telethon import errors
@@ -15,6 +14,7 @@ from uniborg import (
     callback_util,
     draft_stream,
     guest_util,
+    redaction,
     redis_util,
     shell_settings,
     shell_stream,
@@ -1191,6 +1191,7 @@ GUEST_CAPTION_LIMIT = guest_util.CAPTION_LIMIT_UNITS
 #: Room left for the footer after the output block.
 GUEST_FOOTER_RESERVE = 300
 GUEST_OUTPUT_FILE = "output.txt"
+GUEST_ERROR = "Something went wrong here; the log has the details. (Error ID: {})"
 
 _guest_claims = guest_util.QueryClaims(
     backend=guest_util.redis_claim_backend(redis_util.get_redis)
@@ -1292,7 +1293,7 @@ async def _send_files_to_dm(caller_id, *, request, files):
     failures = []
 
     async def on_error():
-        failures.append(traceback.format_exc())
+        failures.append(redaction.exception_text())
         logger.warning("Could not send a guest shell file:\n%s", failures[-1])
 
     try:
@@ -1516,12 +1517,14 @@ async def guest_shell(query):
         answer = guest_util.GuestAnswerMessage(editor, logger=logger)
         try:
             await _run_guest_shell(query, request, answer)
-        except Exception:
+        except Exception as exc:
+            #: Everyone in the chat sees the answer.
+            error_id = uuid.uuid4()
+            logger.error(
+                "Guest shell, error %s:\n%s", error_id, redaction.exception_text(exc)
+            )
             await answer.finalize(
-                text=_plain_answer(
-                    "Julia encountered an exception. :(\n" + traceback.format_exc(),
-                    footer_lines=[],
-                )
+                text=_plain_answer(GUEST_ERROR.format(error_id), footer_lines=[])
             )
 
 

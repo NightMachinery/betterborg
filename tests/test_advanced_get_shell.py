@@ -1678,18 +1678,25 @@ class GuestLiveTests(_GuestTestCase):
         self.assertEqual(self.edits[-1]["text"], final)
         self.assertEqual(ran, [])
 
-    def test_a_producer_error_with_a_preview_becomes_the_traceback(self):
+    def test_a_producer_error_shows_an_id_and_the_log_has_the_traceback(self):
         async def capture(*, job, **kwargs):
             job.try_start()
             await asyncio.sleep(0.6)
-            raise RuntimeError("boom")
+            raise RuntimeError("boom in /srv/private")
 
-        with patch.object(util, "simple_run_capture", capture):
+        with patch.object(util, "simple_run_capture", capture), self.assertLogs(
+            self.plugin.logger, "ERROR"
+        ) as logs:
             asyncio.run(self.plugin.guest_shell(_query(f"@{BOT_USERNAME} .aa x")))
 
         first, final = [edit["text"] for edit in self.edits]
         self.assertTrue(first.startswith("⏳ #"))
-        self.assertIn("RuntimeError: boom", final)
+        for private in ("boom", "RuntimeError", "Traceback", "/srv"):
+            self.assertNotIn(private, final)
+        error_id = re.search(r"Error ID: ([0-9a-f-]{36})", final).group(1)
+        (entry,) = logs.output
+        self.assertIn(error_id, entry)
+        self.assertIn("RuntimeError: boom in /srv/private", entry)
         self.assertEqual(shell_stream.JOBS, {})
 
     def test_the_renderer_follows_the_callers_setting(self):
