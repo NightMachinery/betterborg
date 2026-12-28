@@ -52,8 +52,7 @@ Telegram account. `/antigravity_logout` removes the local grant and switches
 Chat back to AI Studio. The other bots will ask you to reconnect when you
 next use Antigravity. You can also revoke access in your Google account
 settings. AI Studio and Vertex can still be selected in `/geminiProvider`.
-Live mode uses AI Studio. Automatic voice replies
-and LLM-generated titles are skipped for Antigravity turns.
+Automatic voice replies and LLM-generated titles are skipped for Antigravity turns.
 
 ## Worker operation
 

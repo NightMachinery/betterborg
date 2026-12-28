@@ -95,13 +95,3 @@ and the STT bot.
   404 (rate limit, network), the bot keeps what it has, writes nothing to the
   cache and tries again in an hour. Models found by an incomplete probe are
   still used until then.
-
-## Still on Google AI Studio: live mode
-
-Live mode (`/live`) keeps using the AI Studio key. Vertex's Live API rejects the
-model name the `genai` SDK sends with an Express key
-(`publishers/google/models/...`: "Invalid resource field value"). It accepts a
-full `projects/<number>/locations/<region>/...` name, and then only for
-`gemini-live-2.5-flash` (the native-audio models were not available), but an
-Express key does not reveal its project number: the only way to learn it is from
-the text of an unrelated error. That is too fragile to build on.

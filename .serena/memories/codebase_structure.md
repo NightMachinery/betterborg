@@ -12,7 +12,7 @@
 - **`storage.py`**: Per-plugin storage system
 - **`config.py`**: Configuration management
 - **`_core.py`**: Core functionality
-- **`*_util.py`**: Specialized utilities (bot, timetracker, llm, redis, history, tts, gemini_live)
+- **`*_util.py`**: Specialized utilities (bot, timetracker, llm, redis, history, tts)
 
 ### Plugin Directories
 - **`stdplugins/`**: Standard plugins (main functionality)

@@ -800,27 +800,6 @@ OSError: [Errno 39] Directory not empty: 'temp_tts_bot_159'
 * Make =llm_chat= an MCP client
 ** We can enable a memory MCP.
 
-* live mode
-#+begin_verse
-read https://ai.google.dev/gemini-api/docs/live ,  https://colab.research.google.com/github/google-gemini/cookbook/blob/main/quickstarts/Get_started_LiveAPI.py . We want to implement a live mode for llm_chat  that is toggled by `/live` and uses the user's live model pref (default to  `gemini-2.5-flash-preview-native-audio-dialog`). we don't do any streaming on  audio data and send audio as voice notes to telegram. we'll use the  Server-to-server live mode mentioned in the links before. the user can send  audio and video, though telegram audio files are in ogg format. ultrathink,  first plan, then ask questions, then execute.
-#+end_verse
-
-** update =/status= to show live mode details
-
-** WAIT [[id:772f7610-04e4-4d41-8580-ea34e703a7cb][TimeoutError: timed out during handshake · Issue #384 · google-gemini/cookbook]]
-
-** TODO _
-#+begin_verse
-Traceback (most recent call last):
-  File "/home/bot/code/betterborg/llm_chat_plugins/llm_chat.py", line 3354, in handle_live_mode_message
-    session._live_connection = await session._session_context.__aenter__()
-  File "/home/bot/micromamba/envs/p310/lib/python3.10/contextlib.py", line 199, in __aenter__
-    return await anext(self.gen)
-  File "/home/bot/micromamba/envs/p310/lib/python3.10/site-packages/google/genai/live.py", line 918, in connect
-    raise ValueError(
-ValueError: google.genai.client.aio.live.connect() does not support http_options at request-level in LiveConnectConfig yet. Please use the client-level http_options configuration instead.
-#+end_verse
-
 * _
 #+begin_verse
 TODO 0, [8/5/2025  18:34]

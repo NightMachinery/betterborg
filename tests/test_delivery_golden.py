@@ -524,13 +524,6 @@ def _run_chat(
         enter(patch.object(plugin.llm_db, "is_awaiting_key", return_value=False))
         enter(
             patch.object(
-                plugin.gemini_live_util.live_session_manager,
-                "is_live_mode_active",
-                return_value=False,
-            )
-        )
-        enter(
-            patch.object(
                 plugin.user_manager,
                 "get_prefs",
                 return_value=plugin.UserPrefs(enabled_tools=[]),

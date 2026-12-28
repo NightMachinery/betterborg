@@ -186,8 +186,6 @@ from uniborg.constants import (
     GPT_ASTRA,
 )
 
-# Import live mode utilities
-from uniborg import gemini_live_util
 from uniborg import chatgpt_plan, codex_device, codex_pool, codex_util
 from uniborg import key_sharing
 from uniborg import key_usage
@@ -1205,12 +1203,6 @@ BOT_COMMANDS = [
     {"command": "geminivoice", "description": "Set global Gemini voice"},
     {"command": "geminivoicehere", "description": "Set Gemini voice for this chat"},
     {
-        "command": "live",
-        "description": "Toggle live mode for real-time audio/video chat",
-    },
-    {"command": "livemodel", "description": "Set your preferred live mode model"},
-    {"command": "testlive", "description": "Test live session connection (admin only)"},
-    {
         "command": "setmodelhere",
         "description": "Set the model for this chat, or this topic",
     },
@@ -1748,7 +1740,6 @@ class UserPrefs(_SavedSettings):
     stream_private: StreamMode = Field(default=StreamMode.DRAFTS)
     stream_groups: StreamMode = Field(default=StreamMode.EDITS)
     tts_global_voice: str = Field(default=tts_util.DEFAULT_VOICE)
-    live_model: str = Field(default="gemini-2.5-flash-preview-native-audio-dialog")
     #: Writes the titles and summaries of files, and the names of new private
     #: topics: a model id, or "auto" (`title_util.resolve_title_model`). Set
     #: with /setTitleModel.
@@ -1776,7 +1767,6 @@ class ChatPrefs(_SavedSettings):
     thinking_by_model: Dict[str, str] = Field(default_factory=dict)
     tts_model: str = Field(default="Disabled")
     tts_voice_override: Optional[str] = Field(default=None)
-    live_mode_enabled: bool = Field(default=False)
     last_n_messages_limit: Optional[int] = Field(default=None)
     auto_delete_info_p: AutoDeleteMode = Field(default=AutoDeleteMode.GROUP_ONLY)
     include_reply_chain: Optional[bool] = Field(default=None)
@@ -1942,11 +1932,6 @@ class UserManager:
             return
         prefs = self.get_prefs(user_id)
         prefs.tts_global_voice = voice
-        self._save_prefs(user_id, prefs)
-
-    def set_live_model(self, user_id: int, model: str):
-        prefs = self.get_prefs(user_id)
-        prefs.live_model = model
         self._save_prefs(user_id, prefs)
 
     def get_title_model(self, user_id: int) -> str:
@@ -2143,14 +2128,6 @@ class ChatManager(_LayerManager):
         prefs = self.get_prefs(chat_id)
         prefs.tts_voice_override = voice
         self._save_prefs(chat_id, prefs)
-
-    def set_live_mode_enabled(self, chat_id: int, enabled: bool):
-        prefs = self.get_prefs(chat_id)
-        prefs.live_mode_enabled = enabled
-        self._save_prefs(chat_id, prefs)
-
-    def is_live_mode_enabled(self, chat_id: int) -> bool:
-        return self.get_prefs(chat_id).live_mode_enabled
 
     def get_auto_delete_info_p(self, chat_id: int) -> AutoDeleteMode:
         return self.get_prefs(chat_id).auto_delete_info_p
@@ -7733,24 +7710,6 @@ def register_handlers():
     )(gemini_voice_here_handler)
     borg.on(
         bot_util.UserMessage(
-            pattern=rf"(?i)^/live{bot_username_suffix_re}\s*$",
-            func=lambda e: e.is_private,
-        )
-    )(live_handler)
-    borg.on(
-        bot_util.UserMessage(
-            pattern=rf"(?i)^/livemodel{bot_username_suffix_re}\s*$",
-            func=lambda e: e.is_private,
-        )
-    )(livemodel_handler)
-    borg.on(
-        bot_util.UserMessage(
-            pattern=rf"(?i)^/testlive{bot_username_suffix_re}\s*$",
-            func=lambda e: e.is_private,
-        )
-    )(testlive_handler)
-    borg.on(
-        bot_util.UserMessage(
             pattern=rf"(?i)^/asfile{bot_username_suffix_re}\s*$",
             func=lambda e: e.is_private,
         )
@@ -8163,14 +8122,6 @@ async def stop_handler(event):
         llm_db.cancel_key_flow(user_id)
     cancel_input_flow(user_id)
 
-    # Cancel live mode if active
-    chat_id = event.chat_id
-    if gemini_live_util.live_session_manager.is_live_mode_active(chat_id):
-        session = gemini_live_util.live_session_manager.get_session(chat_id)
-        if session and hasattr(session, "_response_task") and session._response_task:
-            session._response_task.cancel()
-        gemini_live_util.live_session_manager.end_session(chat_id)
-
     # Cancel all active LLM tasks
     cancelled_count = cancel_all_llm_tasks(user_id)
 
@@ -8568,8 +8519,6 @@ def _gemini_provider_menu_text(user_id: int, *, antigravity_p=False) -> str:
                 ]
                 if antigravity_p else []
             ),
-            "",
-            "Live mode always uses Google AI Studio.",
             "",
             f"Current: **{gemini_providers.CHAT_LABELS[current]}**",
             *(["", f"⚠️ Your model: {refusal}"] if refusal else []),
@@ -13991,30 +13940,6 @@ async def callback_handler(event):
         await event.edit(buttons=util.build_menu(buttons, n_cols=3))
         voice_name = voice if voice else f"Global Default ({global_voice})"
         await event.answer(f"Chat voice set to {voice_name}")
-    elif data_str.startswith("livemodel_"):
-        model_key = bot_util.unsanitize_callback_data(data_str.split("_", 1)[1])
-        user_manager.set_live_model(user_id, model_key)
-        cancel_input_flow(user_id)
-        prefs = user_manager.get_prefs(user_id)  # update prefs
-
-        # Rebuild buttons with current selection
-        live_model_options = {
-            "gemini-2.5-flash-preview-native-audio-dialog": "Gemini 2.5 Flash (Native Audio Dialog)",
-            "gemini-2.5-flash-exp-native-audio-thinking-dialog": "Gemini 2.5 Flash (Native Audio + Thinking)",
-            "gemini-live-2.5-flash-preview": "Gemini Live 2.5 Flash Preview",
-            "gemini-2.0-flash-live-001": "Gemini 2.0 Flash Live",
-        }
-
-        buttons = [
-            tg_compat.callback_button(
-                f"✅ {display}" if key == prefs.live_model else display,
-                data=f"livemodel_{bot_util.sanitize_callback_data(key)}",
-            )
-            for key, display in live_model_options.items()
-        ]
-        await event.edit(buttons=util.build_menu(buttons, n_cols=1))
-        await event.answer(f"Live model set to {live_model_options[model_key]}")
-
     else:
         #: A button from a feature or version that is gone.
         await event.answer("This button is no longer valid.", alert=True)
@@ -14292,209 +14217,6 @@ async def generic_input_handler(event):
             return
 
     cancel_input_flow(user_id)
-
-
-# --- Live Mode Handlers ---
-
-
-async def live_handler(event):
-    """Toggle live mode for real-time audio/video chat."""
-    if not event.is_private:
-        await event.reply(
-            f"{BOT_META_INFO_PREFIX}❌ Live mode is only available in private chats."
-        )
-        return
-
-    user_id = event.sender_id
-    chat_id = event.chat_id
-
-    # Get current live mode state
-    is_active = gemini_live_util.live_session_manager.is_live_mode_active(chat_id)
-
-    if is_active:
-        # End live session
-        ended = await gemini_live_util.live_session_manager.end_session(chat_id)
-        if ended:
-            chat_manager.set_live_mode_enabled(chat_id, False)
-            await send_info_message(event, "🔴 Live mode disabled.")
-        else:
-            await send_info_message(event, "❌ No active live session found.")
-    else:
-        # Check if user can create a new session
-        if not await gemini_live_util.live_session_manager.can_create_session(user_id):
-            is_admin = await util.isAdmin(event)
-            limit = (
-                gemini_live_util.ADMIN_CONCURRENT_LIVE_LIMIT
-                if is_admin
-                else gemini_live_util.CONCURRENT_LIVE_LIMIT
-            )
-            await event.reply(
-                f"{BOT_META_INFO_PREFIX}❌ Maximum concurrent sessions limit reached ({limit})."
-            )
-            return
-
-        # Get user's live model preference and API key
-        prefs = user_manager.get_prefs(user_id)
-        live_model = prefs.live_model
-
-        # Get API key
-        api_key = get_effective_gemini_api_key(user_id)
-        if not api_key:
-            await event.reply(
-                f"{BOT_META_INFO_PREFIX}❌ Please set your Gemini API key first using `/setgeminikey`."
-            )
-            return
-
-        try:
-            # Create new live session
-            session = await gemini_live_util.live_session_manager.create_session(
-                chat_id, user_id, live_model, api_key
-            )
-            chat_manager.set_live_mode_enabled(chat_id, True)
-            await event.reply(
-                f"{BOT_META_INFO_PREFIX}🟢 Live mode enabled with model **{live_model}**.\n"
-                f"Send audio, video, or text messages for real-time conversation.\n"
-                f"Session ID: `{session.session_id[:8]}...`"
-            )
-        except Exception as e:
-            print(f"Error creating live session: {e}")
-            traceback.print_exc()
-            await event.reply(
-                f"{BOT_META_INFO_PREFIX}❌ Failed to start live mode: {str(e)}"
-            )
-
-
-async def livemodel_handler(event):
-    """Set your preferred live mode model."""
-    user_id = event.sender_id
-
-    # Available live models with display names
-    live_model_options = {
-        "gemini-2.5-flash-preview-native-audio-dialog": "Gemini 2.5 Flash (Native Audio Dialog)",
-        "gemini-2.5-flash-exp-native-audio-thinking-dialog": "Gemini 2.5 Flash (Native Audio + Thinking)",
-        "gemini-live-2.5-flash-preview": "Gemini Live 2.5 Flash Preview",
-        "gemini-2.0-flash-live-001": "Gemini 2.0 Flash Live",
-    }
-
-    # Get current live model
-    prefs = user_manager.get_prefs(user_id)
-    current_model = prefs.live_model
-
-    await bot_util.present_options(
-        event,
-        title="Select your preferred live mode model",
-        options=live_model_options,
-        current_value=current_model,
-        callback_prefix="livemodel_",
-        awaiting_key="livemodel_selection",
-        n_cols=1,
-    )
-
-
-async def testlive_handler(event):
-    """Test live session connection with official example (admin only)."""
-    user_id = event.sender_id
-
-    # Check if user is admin
-    if not await util.isAdmin(event):
-        await event.reply(
-            f"{BOT_META_INFO_PREFIX}❌ This command is only available to administrators."
-        )
-        return
-
-    # Get API key
-    api_key = get_effective_gemini_api_key(user_id)
-    if not api_key:
-        await event.reply(
-            f"{BOT_META_INFO_PREFIX}❌ Gemini API key not found. Please set it first with /setgeminikey"
-        )
-        return
-
-    await send_info_message(event, "🧪 Testing live session connection...")
-
-    try:
-        print(f"[TestLive] Starting test for user {user_id}")
-
-        # Import required modules
-        from google import genai
-        from google.genai import types
-        import io
-        import tempfile
-
-        # Create client using the shared helper function
-        client = llm_util.create_genai_client(
-            api_key=api_key, user_id=user_id, proxy_p=True
-        )
-        # Try a more basic live model first
-        model = "gemini-2.0-flash-live-001"
-
-        config = {"response_modalities": ["TEXT"]}
-
-        print(f"[TestLive] Created client and config")
-        print(f"[TestLive] Model: {model}")
-        print(f"[TestLive] Config: {config}")
-
-        # Test basic API access first
-        try:
-            models = client.models.list()
-            print(f"[TestLive] API key valid, found {len(list(models))} models")
-        except Exception as api_error:
-            print(f"[TestLive] API key validation failed: {api_error}")
-            await event.reply(
-                f"{BOT_META_INFO_PREFIX}❌ API key validation failed: {str(api_error)}"
-            )
-            return
-
-        await event.reply(
-            f"{BOT_META_INFO_PREFIX}🔗 Attempting WebSocket connection..."
-        )
-        print(f"[TestLive] Attempting WebSocket connection to Gemini Live API...")
-
-        # Test connection
-        async with client.aio.live.connect(model=model, config=config) as session:
-            print(f"[TestLive] Successfully connected to live session!")
-            await event.reply(
-                f"{BOT_META_INFO_PREFIX}✅ Live session connected successfully!"
-            )
-
-            # Send a simple text message
-            await session.send_client_content(
-                turns={
-                    "role": "user",
-                    "parts": [{"text": "Hello, this is a test message"}],
-                },
-                turn_complete=True,
-            )
-            print(f"[TestLive] Sent test message")
-
-            # Wait for response with timeout
-            response_received = False
-            async for response in session.receive():
-                if response.text is not None:
-                    print(f"[TestLive] Received response: {response.text[:100]}...")
-                    await event.reply(
-                        f"{BOT_META_INFO_PREFIX}📨 Received response: {response.text[:200]}..."
-                    )
-                    response_received = True
-                    break
-
-            if not response_received:
-                await event.reply(
-                    f"{BOT_META_INFO_PREFIX}⚠️ No response received from live session"
-                )
-
-        print(f"[TestLive] Test completed successfully")
-        await event.reply(
-            f"{BOT_META_INFO_PREFIX}✅ Live session test completed successfully!"
-        )
-
-    except Exception as test_error:
-        error_msg = str(test_error)
-        print(f"[TestLive] Test failed: {error_msg}")
-        traceback.print_exc()
-        await event.reply(
-            f"{BOT_META_INFO_PREFIX}❌ Live session test failed: {error_msg}"
-        )
 
 
 async def _topic_context_mode_for_message(event, *, topic_id: int) -> Optional[str]:
@@ -14959,213 +14681,6 @@ async def _handle_tts_response(event, response_text: str):
         await tts_util.handle_tts_error(
             event=event, exception=e, service="gemini", secrets=(api_key,)
         )
-
-
-async def handle_live_mode_message(event):
-    """Handle messages when live mode is active."""
-    chat_id = event.chat_id
-    session = gemini_live_util.live_session_manager.get_session(chat_id)
-
-    if not session or session.is_expired():
-        await event.reply(
-            f"{BOT_META_INFO_PREFIX}❌ Live session disconnected. Use `/live` to restart."
-        )
-        return
-
-    # Update session activity
-    gemini_live_util.live_session_manager.update_session_activity(chat_id)
-
-    try:
-        # Get API key
-        api_key = get_effective_gemini_api_key(event.sender_id)
-        if not api_key:
-            await send_info_message(event, "❌ API key not found.")
-            return
-
-        gemini_api = gemini_live_util.GeminiLiveAPI(api_key, user_id=event.sender_id)
-
-        # Start the session context manager if not already started
-        if session._session_context is None:
-            try:
-                # Store the context manager and enter it properly
-                session._session_context = session.session
-                session._live_connection = await session._session_context.__aenter__()
-                session.is_connected = True
-                print(f"Live session connected for chat {chat_id}")
-
-                # Start response listener
-                session._response_task = asyncio.create_task(
-                    handle_live_mode_responses(session, event)
-                )
-            except Exception as conn_error:
-                print(f"Failed to connect live session: {conn_error}")
-                traceback.print_exc()
-
-                # Clean up on connection failure
-                session._session_context = None
-                session.is_connected = False
-
-                await event.reply(
-                    f"{BOT_META_INFO_PREFIX}❌ Failed to connect to live session: {str(conn_error)}"
-                )
-                return
-
-        live_session = session._live_connection
-
-        # Handle different message types with connection error recovery
-        if event.text:
-            # Text message
-            try:
-                await gemini_api.send_text(live_session, event.text)
-            except Exception as send_error:
-                print(f"Error sending to live session: {send_error}")
-                traceback.print_exc()
-
-                # Check if it's a connection error - if so, mark session as disconnected
-                if (
-                    "connection" in str(send_error).lower()
-                    or "websocket" in str(send_error).lower()
-                ):
-                    session.is_connected = False
-                    session._session_context = None
-                    await event.reply(
-                        f"{BOT_META_INFO_PREFIX}❌ Live session connection lost. Use `/live` to restart."
-                    )
-                    return
-                else:
-                    # Other error - still notify user
-                    await event.reply(
-                        f"{BOT_META_INFO_PREFIX}❌ Error in live session: {str(send_error)}"
-                    )
-                    return
-
-        elif event.audio or event.voice:
-            # Audio message
-            admin_p = await util.isAdmin(event)
-            try:
-                request_limits.check_media_size(
-                    [event], None if admin_p else MEDIA_MAX_BYTES
-                )
-            except request_limits.MediaTooLarge as exc:
-                await event.reply(f"{BOT_META_INFO_PREFIX}{exc}")
-                return
-            max_seconds = (
-                gemini_live_util.ADMIN_MAX_AUDIO_SECONDS
-                if admin_p
-                else gemini_live_util.MAX_AUDIO_SECONDS
-            )
-            if (getattr(event.file, "duration", None) or 0) > max_seconds:
-                await event.reply(
-                    f"{BOT_META_INFO_PREFIX}❌ Live mode takes at most "
-                    f"{max_seconds // 60} minutes of audio per message."
-                )
-                return
-            #: On disk, as only the decoded sound has to be in memory.
-            with tempfile.TemporaryDirectory(prefix="live_message_") as folder:
-                temp_path = await event.download_media(file=f"{folder}/message.ogg")
-                if temp_path:
-                    # Convert OGG to PCM for Gemini
-                    pcm_data = await gemini_live_util.AudioProcessor.convert_ogg_to_pcm(
-                        temp_path, max_seconds=max_seconds
-                    )
-
-                    # Send audio with connection error handling
-                    try:
-                        await gemini_api.send_audio_chunk(live_session, pcm_data)
-                    except Exception as send_error:
-                        print(f"Error sending audio to live session: {send_error}")
-                        traceback.print_exc()
-
-                        # Check if it's a connection error
-                        if (
-                            "connection" in str(send_error).lower()
-                            or "websocket" in str(send_error).lower()
-                        ):
-                            session.is_connected = False
-                            session._session_context = None
-                            await event.reply(
-                                f"{BOT_META_INFO_PREFIX}❌ Live session connection lost. Use `/live` to restart."
-                            )
-                            return
-                        else:
-                            # Other error - still notify user
-                            await event.reply(
-                                f"{BOT_META_INFO_PREFIX}❌ Error sending audio to live session: {str(send_error)}"
-                            )
-                            return
-
-        elif event.video:
-            # For now, handle video as audio extraction
-            print("Video messages not yet fully supported in live mode")
-            await event.reply(
-                f"{BOT_META_INFO_PREFIX}📹 Video messages are not yet fully supported in live mode."
-            )
-
-    except Exception as e:
-        print(f"Error handling live mode message: {e}")
-        traceback.print_exc()
-        await event.reply(
-            f"{BOT_META_INFO_PREFIX}❌ Error processing message: {str(e)}"
-        )
-
-
-async def handle_live_mode_responses(session, original_event):
-    """Handle responses from Gemini Live API."""
-    try:
-        live_session = session._live_connection
-
-        async for response in live_session:
-            try:
-                # Handle different types of responses
-                if hasattr(response, "text") and response.text:
-                    # Text response
-                    await borg.send_message(session.chat_id, response.text)
-                    print(f"Sent text response: {response.text[:50]}...")
-
-                elif hasattr(response, "data") and response.data:
-                    # Audio response
-                    audio_data = response.data
-
-                    # Convert audio to OGG format for Telegram
-                    try:
-                        ogg_data = (
-                            await gemini_live_util.AudioProcessor.convert_pcm_to_ogg(
-                                audio_data, sample_rate=24000
-                            )
-                        )
-
-                        # Send as voice message
-                        async with borg.action(session.chat_id, "audio") as action:
-                            await borg.send_file(
-                                session.chat_id,
-                                ogg_data,
-                                attributes=[],
-                                voice_note=True,
-                            )
-                        print(f"Sent voice response: {len(ogg_data)} bytes")
-                    except Exception as audio_error:
-                        print(f"Error processing audio response: {audio_error}")
-                        traceback.print_exc()
-                        # Fallback: send as text if audio processing fails
-                        await borg.send_message(
-                            session.chat_id, "[Audio response - processing failed]"
-                        )
-
-                # Update session activity
-                gemini_live_util.live_session_manager.update_session_activity(
-                    session.chat_id
-                )
-
-            except Exception as e:
-                print(f"Error processing individual response: {e}")
-                traceback.print_exc()
-                continue
-
-    except Exception as e:
-        print(f"Error in response handler: {e}")
-        traceback.print_exc()
-        # Mark session as disconnected
-        session.is_connected = False
 
 
 def get_streaming_delay(model_name: str) -> float:
@@ -16292,16 +15807,6 @@ async def _chat_handler(
     #: beyond asking for a plain-text resend.
     if _is_rich_without_plain_text(getattr(event, "message", None)):
         await send_info_message(event, UNREADABLE_RICH_MESSAGE_NOTICE)
-        return
-
-    # Intercept for live mode if active
-    if gemini_live_util.live_session_manager.is_live_mode_active(chat_id):
-        limited = not await util.isAdmin(event)
-        with CHAT_SLOTS.held(user_id, limited=limited) as free:
-            if free:
-                await handle_live_mode_message(event)
-            else:
-                await send_info_message(event, CHAT_SLOTS_TAKEN, parse_mode=None)
         return
 
     group_id = event.grouped_id

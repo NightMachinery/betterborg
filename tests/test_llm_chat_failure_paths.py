@@ -91,10 +91,6 @@ class PlaceholderFailureTests(unittest.TestCase):
         with patch.object(plugin, "cleanup_completed_tasks"), patch.object(
             plugin.llm_db, "is_awaiting_key", return_value=False
         ), patch.object(
-            plugin.gemini_live_util.live_session_manager,
-            "is_live_mode_active",
-            return_value=False,
-        ), patch.object(
             plugin.user_manager,
             "get_prefs",
             return_value=SimpleNamespace(gemini_provider="gemini"),

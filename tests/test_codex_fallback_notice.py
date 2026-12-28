@@ -50,13 +50,6 @@ class CodexFallbackNoticeTests(unittest.TestCase):
             )
             stack.enter_context(
                 patch.object(
-                    plugin.gemini_live_util.live_session_manager,
-                    "is_live_mode_active",
-                    return_value=False,
-                )
-            )
-            stack.enter_context(
-                patch.object(
                     plugin.user_manager,
                     "get_prefs",
                     return_value=SimpleNamespace(gemini_provider="gemini"),

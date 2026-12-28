@@ -13,7 +13,6 @@ What one request, or one user, may cost a bot. The numbers are constants in the 
   newest files come first; one that does not fit is left out, and the bot says so. Files
   above 20 MB are not kept in Redis; they are downloaded again when needed. A file that
   is sent again in the same chat is kept once.
-- **Chat, live mode**: ten minutes of sound per message, an hour for an admin.
 - **Speech**: 2 MB of text files per request, and at most 100,000 characters.
 - **Shell bot, books**: 300 MB per message and ten minutes for the conversion. Only
   posts of the configured channel, and messages of admins, are converted.
@@ -28,8 +27,8 @@ The limits of Transcribe and Chat do not apply to the bot's admins.
 
 ## Work at a time
 
-- **Chat** answers four requests of a user at a time; an export (`/asFile`) and a live
-  message count as well. `/stop` frees them.
+- **Chat** answers four requests of a user at a time; an export (`/asFile`) counts as
+  well. `/stop` frees them.
 - **Papers** looks up 20 lines per message, one message of a user after the other, and
   waits a minute for each line.
 - **Transcribe** sends one request above 50 MB at a time, whoever asks.

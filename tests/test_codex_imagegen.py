@@ -178,13 +178,6 @@ class CodexTelegramDeliveryTests(unittest.TestCase):
                 patch.object(llm_chat.llm_db, "is_awaiting_key", return_value=False)
             )
             stack.enter_context(
-                patch.object(
-                    llm_chat.gemini_live_util.live_session_manager,
-                    "is_live_mode_active",
-                    return_value=False,
-                )
-            )
-            stack.enter_context(
                 patch.object(llm_chat.user_manager, "get_prefs", return_value=prefs)
             )
             stack.enter_context(
@@ -275,11 +268,6 @@ class CodexTelegramDeliveryTests(unittest.TestCase):
             with (
                 patch.object(llm_chat, "cleanup_completed_tasks"),
                 patch.object(llm_chat.llm_db, "is_awaiting_key", return_value=False),
-                patch.object(
-                    llm_chat.gemini_live_util.live_session_manager,
-                    "is_live_mode_active",
-                    return_value=False,
-                ),
                 patch.object(
                     llm_chat.user_manager,
                     "get_prefs",
@@ -453,13 +441,6 @@ class CodexTelegramDeliveryTests(unittest.TestCase):
             stack.enter_context(patch.object(llm_chat, "cleanup_completed_tasks"))
             stack.enter_context(
                 patch.object(llm_chat.llm_db, "is_awaiting_key", return_value=False)
-            )
-            stack.enter_context(
-                patch.object(
-                    llm_chat.gemini_live_util.live_session_manager,
-                    "is_live_mode_active",
-                    return_value=False,
-                )
             )
             stack.enter_context(
                 patch.object(llm_chat.user_manager, "get_prefs", return_value=prefs)

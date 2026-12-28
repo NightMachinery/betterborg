@@ -2,7 +2,6 @@
 
 import asyncio
 import os
-from pathlib import Path
 import shutil
 import stat
 import time
@@ -82,28 +81,3 @@ def test_a_playlist_opens_no_connection(tmp_path):
     result = asyncio.run(ffmpeg.convert(playlist, tmp_path / "b.wav"))
     assert result.returncode != 0
     assert "Connection refused" not in result.stderr
-
-
-@needs_ffmpeg
-def test_live_audio_goes_both_ways():
-    async def main():
-        #: Importing it starts a task.
-        from uniborg import gemini_live_util
-
-        processor = gemini_live_util.AudioProcessor
-        ogg = await processor.convert_pcm_to_ogg(b"\0\0" * 24000)
-        source = Path(os.environ.get("TMPDIR", "/tmp")) / f"live_{os.getpid()}.ogg"
-        source.write_bytes(ogg)
-        try:
-            return (
-                ogg,
-                await processor.convert_ogg_to_pcm(str(source)),
-                await processor.convert_ogg_to_pcm(str(source), max_seconds=0.5),
-            )
-        finally:
-            source.unlink()
-
-    ogg, pcm, cut = asyncio.run(main())
-    assert ogg.startswith(b"OggS")
-    assert abs(len(pcm) - 2 * 16000) < 4000
-    assert abs(len(cut) - 16000) < 2000

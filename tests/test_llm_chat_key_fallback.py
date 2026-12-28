@@ -187,13 +187,6 @@ class ChatHandlerFallbackTests(unittest.TestCase):
                 patch.object(plugin.llm_db, "is_awaiting_key", return_value=False)
             )
             stack.enter_context(
-                patch.object(
-                    plugin.gemini_live_util.live_session_manager,
-                    "is_live_mode_active",
-                    return_value=False,
-                )
-            )
-            stack.enter_context(
                 patch.object(plugin.util, "isAdmin", new=AsyncMock(return_value=admin))
             )
             stack.enter_context(

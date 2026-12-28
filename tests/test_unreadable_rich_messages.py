@@ -372,22 +372,19 @@ class UnreadableRichTriggerTests(unittest.TestCase):
 
     def test_handler_asks_for_plain_text_and_skips_the_llm(self):
         event = self._event(_rich_224())
-        live_mode = Mock(return_value=False)
         with patch.object(llm_chat, "cleanup_completed_tasks"), patch.object(
             llm_chat.llm_db, "is_awaiting_key", return_value=False
         ), patch.object(
             llm_chat, "send_info_message", new=AsyncMock()
         ) as send_info, patch.object(
-            llm_chat.gemini_live_util.live_session_manager,
-            "is_live_mode_active",
-            new=live_mode,
-        ):
+            llm_chat.util, "isAdmin", new=AsyncMock()
+        ) as next_step:
             asyncio.run(llm_chat.chat_handler(event))
 
         send_info.assert_awaited_once_with(
             event, llm_chat.UNREADABLE_RICH_MESSAGE_NOTICE
         )
-        live_mode.assert_not_called()
+        next_step.assert_not_called()
 
 
 class SttMediaFilterTests(unittest.TestCase):
