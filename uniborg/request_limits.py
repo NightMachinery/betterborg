@@ -4,6 +4,7 @@ import asyncio
 from collections import Counter
 import contextlib
 import re
+import shutil
 from typing import Dict, Iterable, Optional
 
 MB = 1000 * 1000
@@ -12,7 +13,11 @@ MB = 1000 * 1000
 FILE_NAME_MAX_BYTES = 200
 
 
-class MediaTooLarge(Exception):
+class MediaRefused(Exception):
+    """Files that a request cannot use; the text is for the user."""
+
+
+class MediaTooLarge(MediaRefused):
     """The files of a request exceed its limit; the text is for the user."""
 
     def __init__(self, *, size: int, limit: int):
@@ -37,6 +42,46 @@ def check_media_size(messages: Iterable, max_bytes: Optional[int]) -> None:
     size = media_size(messages)
     if size > max_bytes:
         raise MediaTooLarge(size=size, limit=max_bytes)
+
+
+class NoDiskSpace(MediaRefused):
+    def __init__(self, *, size: int):
+        super().__init__(
+            f"My server has too little free disk space for these files ({-(-size // MB)}"
+            " MB) right now. Try again later, or send smaller files."
+        )
+
+
+class DiskBudget:
+    """Keeps RESERVE bytes of the disk free of downloads.
+
+    Requests that run at the same time count with their full size, as they may
+    not have written it yet. Files of up to SMALL bytes are always taken.
+    """
+
+    def __init__(
+        self,
+        *,
+        reserve: int = 5000 * MB,
+        small: int = 20 * MB,
+        disk_usage=shutil.disk_usage,
+    ):
+        self.reserve, self.small = reserve, small
+        self._disk_usage = disk_usage
+        self._held = 0
+
+    @contextlib.contextmanager
+    def held(self, size: int, *, folder):
+        """Holds SIZE bytes in FOLDER, or raises NoDiskSpace."""
+        if size > self.small:
+            free = self._disk_usage(folder).free - self._held - self.reserve
+            if size > free:
+                raise NoDiskSpace(size=size)
+        self._held += size
+        try:
+            yield
+        finally:
+            self._held -= size
 
 
 def safe_file_name(name: str, *, max_bytes: int = FILE_NAME_MAX_BYTES) -> str:

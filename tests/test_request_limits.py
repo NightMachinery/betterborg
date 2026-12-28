@@ -150,3 +150,20 @@ def test_a_text_sent_as_a_file_leaves_no_file(fails):
             assert fails
     ((path, text),) = sent
     assert text == "long answer" and not os.path.exists(path)
+
+
+def test_downloads_leave_the_disk_its_reserve(tmp_path):
+    usage = SimpleNamespace(free=1000 * limits.MB)
+    disk = limits.DiskBudget(
+        reserve=300 * limits.MB, small=20 * limits.MB, disk_usage=lambda folder: usage
+    )
+    with disk.held(400 * limits.MB, folder=tmp_path):
+        with pytest.raises(limits.NoDiskSpace, match="400 MB"):
+            with disk.held(400 * limits.MB, folder=tmp_path):
+                pass
+        with disk.held(300 * limits.MB, folder=tmp_path):
+            pass
+    with disk.held(700 * limits.MB, folder=tmp_path):
+        usage.free = 0
+        with disk.held(limits.MB, folder=tmp_path):
+            pass

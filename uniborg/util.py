@@ -39,6 +39,8 @@ import functools
 from functools import partial
 import importlib.util
 import inspect
+import contextlib
+import time
 import uuid
 import asyncio
 import subprocess
@@ -589,6 +591,35 @@ class _FileState:
         return cls(mtime_ns=st.st_mtime_ns, size=st.st_size, inode=st.st_ino)
 
 
+#: Folders of downloads that are older belong to a process that was killed.
+PROCESS_STARTED = time.time()
+
+
+def remove_abandoned_downloads(
+    *, folder=None, before: float = PROCESS_STARTED
+) -> typing.List[str]:
+    """Deletes the download folders that a killed run of this bot left behind.
+
+    Only in a run folder of its own (`borg_run_dir`), unless FOLDER is given,
+    and only folders named as `run_and_get` names them. Returns their names.
+    """
+    if folder is None:
+        if state_paths.run_dir() is None:
+            return []
+        folder = dl_base
+    removed = []
+    for path in Path(folder).glob("*-*-*-*-*"):
+        try:
+            uuid.UUID(path.name)
+            if path.is_symlink() or not path.is_dir() or path.stat().st_mtime >= before:
+                continue
+        except (ValueError, OSError):
+            continue
+        shutil.rmtree(path, ignore_errors=True)
+        removed.append(path.name)
+    return removed
+
+
 async def run_and_get(
     event,
     to_await,
@@ -597,6 +628,7 @@ async def run_and_get(
     delete_p=True,
     messages=None,
     max_bytes: typing.Optional[int] = None,
+    disk: typing.Optional[request_limits.DiskBudget] = None,
 ):
     """Downloads the media of a request into `cwd`, then awaits `to_await(cwd=, event=)`.
 
@@ -606,7 +638,8 @@ async def run_and_get(
     cannot be looked up in their chat. `event` may then be None.
 
     When all of them together exceed `max_bytes`, nothing is downloaded and
-    `request_limits.MediaTooLarge` is raised.
+    `request_limits.MediaTooLarge` is raised; with `disk`, `NoDiskSpace` when
+    the disk is too full for them.
 
     Downloads that `to_await` left unmodified are deleted afterwards when
     `delete_p`. Returns `cwd`.
@@ -642,17 +675,19 @@ async def run_and_get(
     todl_messages = list(todl_map.values())
     todl_messages.sort(key=lambda msg: msg.id)  #: sorts inplace
     request_limits.check_media_size(todl_messages, max_bytes)
-    for msg in todl_messages:
-        await dl(msg)
+    size = request_limits.media_size(todl_messages)
+    with contextlib.nullcontext() if disk is None else disk.held(size, folder=cwd):
+        for msg in todl_messages:
+            await dl(msg)
 
-    # ic(cwd, dled_files)
+        # ic(cwd, dled_files)
 
-    await to_await(cwd=cwd, event=event)
+        await to_await(cwd=cwd, event=event)
 
-    if delete_p:
-        for dled_path, state, _ in dled_files:
-            if state is not None and _FileState.of(dled_path) == state:
-                await remove_potential_file(dled_path)
+        if delete_p:
+            for dled_path, state, _ in dled_files:
+                if state is not None and _FileState.of(dled_path) == state:
+                    await remove_potential_file(dled_path)
     return cwd
 
 
@@ -864,6 +899,7 @@ async def run_and_upload(
     *,
     cwd=None,
     max_bytes: typing.Optional[int] = None,
+    disk: typing.Optional[request_limits.DiskBudget] = None,
 ):
     """`run_and_get`, then sends what `to_await` left in the folder.
 
@@ -885,7 +921,11 @@ async def run_and_upload(
             event, "Julia is processing your request ...", event.message, quiet
         )
         cwd = await run_and_get(
-            event=event, to_await=to_await, cwd=cwd or None, max_bytes=max_bytes
+            event=event,
+            to_await=to_await,
+            cwd=cwd or None,
+            max_bytes=max_bytes,
+            disk=disk,
         )
         left = output_files(cwd)
         await upload_output_files(
@@ -902,7 +942,7 @@ async def run_and_upload(
         #: failure: reporting it would send a traceback through a closing
         #: client, and swallowing it would keep the canceller waiting.
         raise
-    except request_limits.MediaTooLarge as exc:
+    except request_limits.MediaRefused as exc:
         await event.reply(str(exc))
     except:
         await handle_exc(event, reply_exc)

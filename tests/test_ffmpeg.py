@@ -81,3 +81,17 @@ def test_a_playlist_opens_no_connection(tmp_path):
     result = asyncio.run(ffmpeg.convert(playlist, tmp_path / "b.wav"))
     assert result.returncode != 0
     assert "Connection refused" not in result.stderr
+
+
+@needs_ffmpeg
+def test_the_duration_of_a_file(tmp_path):
+    source = tmp_path / "a.wav"
+    _wav(source, seconds=3)
+    assert asyncio.run(ffmpeg.duration(source)) == pytest.approx(3, abs=0.1)
+    source.write_bytes(b"no media")
+    assert asyncio.run(ffmpeg.duration(source)) is None
+
+
+def test_no_duration_without_ffprobe(tmp_path, monkeypatch):
+    monkeypatch.setenv("PATH", str(tmp_path))
+    assert asyncio.run(ffmpeg.duration("a.mp4")) is None

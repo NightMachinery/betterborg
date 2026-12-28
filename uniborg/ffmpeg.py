@@ -63,7 +63,6 @@ async def convert(
     source: Union[str, Path],
     target: Union[str, Path],
     *,
-    input_options: Sequence[str] = (),
     output_options: Sequence[str] = (),
     max_seconds: float = MAX_SECONDS,
     timeout: float = TIMEOUT,
@@ -79,7 +78,6 @@ async def convert(
                 "ffmpeg",
                 *("-nostdin", "-loglevel", "error", "-y"),
                 *("-protocol_whitelist", "file,pipe"),
-                *input_options,
                 *("-i", str(source)),
                 *output_options,
                 *("-t", str(max_seconds)),
@@ -101,3 +99,33 @@ async def convert(
             await _stop(process)
             raise
     return FfmpegResult(process.returncode, stderr.decode(errors="replace").strip())
+
+
+async def duration(path: Union[str, Path], *, timeout: float = 30) -> Optional[float]:
+    """The seconds of the audio or video file PATH, or None if it does not say."""
+    async with _user_slot(), _SLOTS:
+        try:
+            process = await asyncio.create_subprocess_exec(
+                "ffprobe",
+                *("-loglevel", "error", "-protocol_whitelist", "file,pipe"),
+                *("-show_entries", "format=duration", "-of", "csv=p=0"),
+                *("-i", str(path)),
+                stdin=asyncio.subprocess.DEVNULL,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.DEVNULL,
+            )
+        except FileNotFoundError:
+            return None
+        try:
+            stdout, _ = await asyncio.wait_for(process.communicate(), timeout)
+        except asyncio.TimeoutError:
+            await _stop(process)
+            return None
+        except asyncio.CancelledError:
+            await _stop(process)
+            raise
+    try:
+        seconds = float(stdout)
+    except ValueError:
+        return None
+    return seconds if 0 < seconds < float("inf") else None
