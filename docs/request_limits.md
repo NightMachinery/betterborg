@@ -52,7 +52,9 @@ from every such text and from the logs (`uniborg/redaction.py`).
 
 ## What is kept
 
-- The logs of a conversation name its files and do not contain them.
+- The logs of a conversation contain the text of its text attachments (such as `.txt`,
+  `.md` or source code), because that text is part of what the model gets. Other files
+  (images, sound, video, PDF) appear only with their type and size.
 - Deleted media and keys are overwritten in the SQLite files (`secure_delete`).
 - The bots create files that only their own user can read. Commands of the shell bot
   keep the umask the bot was started with.
