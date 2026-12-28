@@ -77,6 +77,9 @@ def _call(kind="video_read_call", **fields):
             "end_seconds": 3,
             "modalities": ["frames", "audio"],
             "frames": {"fps": 2, "size": {"width": 160, "height": 90}},
+            #: As the API answered on 2026-12-28.
+            "execution": "client",
+            "compression": 0.05,
         }
     return call | fields
 
@@ -186,7 +189,8 @@ def test_the_model_gets_the_frames_it_asks_for(clip, listed):
         "execution": "client",
         "video_id": "video-1",
     }
-    assert "0:04" in about["text"] and "frames only" in about["text"]
+    assert "0:04 and has 320x180 pixels" in about["text"]
+    assert "frames only" in about["text"]
     assert about["text"].endswith(gpt_video.LOOK)
     assert sound["type"] == "input_audio"
     assert sound["audio_url"].startswith("data:audio/ogg;base64,")
@@ -204,7 +208,8 @@ def test_the_model_gets_the_frames_it_asks_for(clip, listed):
         "has_audio": False,
     }
 
-    assert third[len(second) + 1] == _call(execution="client")
+    assert third[len(second) + 1] == _call()
+    assert third[len(second) + 1]["compression"] == 0.05
     read = third[-1]
     assert read["type"] == "video_read_call_output" and read["status"] == "completed"
     assert "audio" not in read["output"]
@@ -212,6 +217,12 @@ def test_the_model_gets_the_frames_it_asks_for(clip, listed):
     assert [each["timestamp_seconds"] for each in frames] == [1, 1.5, 2, 2.5]
     assert {_image(each).size for each in frames} == {(160, 90)}
     assert len({each["image_url"] for each in frames}) == 4
+
+
+def test_a_call_is_repeated_with_its_execution():
+    call = _call()
+    del call["execution"]
+    assert gpt_video.Reader.replayed(call) == _call()
 
 
 def test_a_video_inside_a_chat_message_works_too(clip):
@@ -225,16 +236,52 @@ def test_a_video_inside_a_chat_message_works_too(clip):
     assert "data:video" not in str(requests)
 
 
-def test_a_backend_that_refuses_the_video_gets_its_sound(clip):
-    response, requests = _ask(
-        _user(gpt_video.local_part(clip)), [_refusal(), [_message("Only heard.")]]
-    )
+def _pictures(request):
+    """The labels, pictures and other parts of the first message of REQUEST."""
+    content = request["input"][0]["content"]
+    pictures = [part for part in content if part["type"] == "input_image"]
+    labels = [
+        content[index - 1]["text"]
+        for index, part in enumerate(content)
+        if part["type"] == "input_image"
+    ]
+    return labels, pictures, [p for p in content if p["type"] == "input_audio"]
+
+
+def test_a_refused_video_becomes_pictures_and_then_sound(clip):
+    with patch.object(
+        codex_util, "_route_codex_response", wraps=codex_util._route_codex_response
+    ) as route:
+        response, requests = _ask(
+            _user(gpt_video.local_part(clip)),
+            [_refusal(), _refusal(), [_message("Only heard.")]],
+        )
     assert response.text == "Only heard."
     assert response.unseen_video == gpt_video.REFUSED
-    assert not response.silent_video
-    assert "tools" not in requests[1] and "include" not in requests[1]
-    note, sound = requests[1]["input"][0]["content"]
+    assert response.sampled_video is None and not response.silent_video
+    assert len(_pictures(requests[1])[1]) == 8
+    for request in requests[1:]:
+        assert "tools" not in request and "include" not in request
+    note, sound = requests[2]["input"][0]["content"]
     assert "cannot see" in note["text"] and sound["type"] == "input_audio"
+    assert {call.kwargs["api_key"] for call in route.call_args_list} == {"synthetic"}
+
+
+def test_pictures_are_enough_where_the_tool_is_refused(clip):
+    response, _ = _ask(
+        _user(gpt_video.local_part(clip)), [_refusal(), [_message("Seen.")]]
+    )
+    assert response.unseen_video is None
+    assert response.sampled_video.startswith(gpt_video.REFUSED)
+    assert "8 pictures, at most 0.5 s apart" in response.sampled_video
+
+
+def test_what_a_refused_attempt_used_is_counted(clip):
+    response, _ = _ask(
+        _user(gpt_video.local_part(clip)),
+        [[_call()], _refusal(), [_message("Seen.")]],
+    )
+    assert response.usage.input_tokens == 20
 
 
 @pytest.mark.parametrize("status", [401, 429, 500])
@@ -256,26 +303,158 @@ def test_a_model_without_the_tool_gets_the_sound(clip):
     assert "input_audio" in str(request)
 
 
-def test_a_subscription_is_not_offered_the_tool(clip):
-    """Neither the shared Codex accounts nor a user's own ChatGPT plan."""
-    response, (request,) = _ask(
-        _user(gpt_video.local_part(clip, look=True)),
-        [[_message("Heard.")]],
-        api_key=None,
+SUBSCRIPTIONS = {
+    "shared": {"api_key": None, "codex_account": "synthetic"},
+    "own": {"api_key": None, "codex_account": "synthetic", "codex_owner": 7},
+}
+
+
+def _ask_subscription(kind, messages, rounds):
+    """As `_ask`, on an account of a Codex pool."""
+    options = SUBSCRIPTIONS[kind]
+    account = SimpleNamespace(account_id=options["codex_account"], label="synthetic")
+    pool = AsyncMock(return_value=account)
+    owner = {k: v for k, v in options.items() if k in ("api_key", "codex_owner")}
+    with patch.object(codex_util.codex_pool, "active", pool):
+        result = _ask(messages, rounds, **owner)
+    assert pool.await_args.args == (options.get("codex_owner"),)
+    return result
+
+
+@pytest.mark.parametrize("kind", SUBSCRIPTIONS)
+def test_a_subscription_gets_pictures_and_the_sound(clip, kind):
+    response, (request,) = _ask_subscription(
+        kind, _user(gpt_video.local_part(clip, look=True)), [[_message("Seen.")]]
     )
-    assert response.unseen_video == gpt_video.SUBSCRIPTION_WITHOUT_VIDEO
-    assert "video_read" not in str(request) and "tools" not in request
-    assert "input_audio" in str(request)
+    assert response.unseen_video is None
+    assert "8 pictures, at most 0.5 s apart" in response.sampled_video
+    assert "video_read" not in str(request) and not request.get("tools")
+    labels, pictures, sound = _pictures(request)
+    assert labels[:2] == ["[video-1 at 0:00.2]", "[video-1 at 0:00.8]"]
+    assert labels[-1] == "[video-1 at 0:03.8]" and len(labels) == 8
+    assert {picture["detail"] for picture in pictures} == {"high"}
+    assert _image(pictures[0]).size == (320, 180)
+    assert len({picture["image_url"] for picture in pictures}) == 8
+    assert len(sound) == 1
+
+
+def test_a_silent_clip_is_seen_on_a_subscription(silent_clip):
+    response, (request,) = _ask_subscription(
+        "shared", _user(gpt_video.local_part(silent_clip)), [[_message("Seen.")]]
+    )
+    labels, _, sound = _pictures(request)
+    assert len(labels) == 8 and not sound
+    assert "It has no sound" in request["input"][0]["content"][0]["text"]
+    assert response.unseen_video is None and not response.silent_video
+
+
+def test_a_subscription_that_refuses_pictures_gets_the_sound(clip):
+    response, requests = _ask_subscription(
+        "own", _user(gpt_video.local_part(clip)), [_refusal(), [_message("Heard.")]]
+    )
+    assert response.unseen_video == gpt_video.REFUSED
+    assert response.sampled_video is None
+    assert "input_image" not in str(requests[1])
+
+
+def test_the_pictures_of_a_request_are_limited(clip):
+    clips = [gpt_video.local_part(clip) for _ in range(3)]
+    with patch.object(gpt_video, "STILLS_MAX", 7):
+        response, (request,) = _ask_subscription(
+            "shared", _user(*clips), [[_message("Seen.")]]
+        )
+    labels, *_ = _pictures(request)
+    assert len(labels) == 6 and len(set(labels)) == 6
+    assert "6 pictures, at most 2 s apart" in response.sampled_video
+
+    with patch.object(gpt_video, "STILLS_MAX", 2):
+        response, (request,) = _ask_subscription(
+            "shared", _user(*clips), [[_message("Seen.")]]
+        )
+    assert [each[:9] for each in _pictures(request)[0]] == ["[video-2 ", "[video-3 "]
+    assert response.unseen_video == gpt_video.TOO_MANY
+
+
+def test_the_user_is_told_of_sound_too_long_to_send(clip):
+    with patch.object(gpt_video, "SOUND_MAX_SECONDS", 3):
+        response, (request,) = _ask_subscription(
+            "shared", _user(gpt_video.local_part(clip)), [[_message("Seen.")]]
+        )
+    assert "did not hear the sound" in response.sampled_video
+    assert "input_audio" not in str(request)
+
+
+def test_a_preview_login_gets_the_sound(clip):
+    options = {"api_key": None, "plan_token": "synthetic"}
+    with patch.object(codex_util.chatgpt_plan, "CONTEXT_BYTES", 10**6):
+        response, (request,) = _ask(
+            _user(gpt_video.local_part(clip)), [[_message("Heard.")]], **options
+        )
+    assert response.unseen_video == gpt_video.PREVIEW_WITHOUT_VIDEO
+    assert "input_image" not in str(request)
 
 
 def test_a_model_that_never_answers_is_stopped(clip):
     rounds = [[_call()] for _ in range(gpt_video.MAX_ROUNDS + 1)]
     response, requests = _ask(
-        _user(gpt_video.local_part(clip)), [*rounds, [_message("Heard.")]]
+        _user(gpt_video.local_part(clip)), [*rounds, [_message("Seen.")]]
     )
-    assert response.unseen_video == gpt_video.REFUSED
+    assert response.sampled_video.startswith(gpt_video.REFUSED)
     outputs = [request["input"][-1].get("output") for request in requests[1:-1]]
     assert outputs[gpt_video.MAX_READS] == gpt_video.NO_MORE
+
+
+@pytest.fixture(scope="module")
+def clock_clip(tmp_path_factory):
+    """Each picture is as bright as its time: 10 per second, from 16 on."""
+    path = tmp_path_factory.mktemp("clock") / "clock.mp4"
+    source = "color=black:s=64x64:r=25:d=20,format=gray,geq=lum='16+10*T'"
+    subprocess.run(
+        [
+            *("ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", source),
+            *("-c:v", "libx264", "-qp", "0", str(path)),
+        ],
+        check=True,
+    )
+    return path
+
+
+@pytest.mark.parametrize("fps", [1 / 3, 0.5, 2])
+@pytest.mark.parametrize("start", [0, 1, 1.03])
+def test_a_picture_is_from_the_time_it_is_given(clock_clip, fps, start):
+    frames = {"fps": fps}
+    #: Decoded in one go, also at a low rate.
+    with patch.object(gpt_video, "SEEK_GAP_SECONDS", 100):
+        (output,) = _read(
+            clock_clip, _call(start_seconds=start, end_seconds=19, frames=frames)
+        )
+    times = [each["timestamp_seconds"] for each in output["frames"]]
+    assert times == sorted(set(times)) and times[0] == start and times[-1] < 19
+    for each in output["frames"]:
+        light = ImageStat.Stat(_image(each).convert("L")).mean[0]
+        seen = (light - 16) / 10
+        assert abs(seen - each["timestamp_seconds"]) < 0.15
+
+
+def test_no_picture_is_missing_at_the_end(clock_clip):
+    """An exact time limit for ffmpeg lost the last one at some rates."""
+
+    async def main():
+        info = await ffmpeg.video_info(clock_clip)
+        video = gpt_video.Video(clock_clip, info)
+        return [
+            len(
+                await gpt_video.Reader({}, folder=clock_clip.parent).stills(
+                    video, most=most
+                )
+            )
+            for most in counts
+        ]
+
+    counts = [1, 3, 7, 11, 13, 19, 23, 32]
+    with patch.object(gpt_video, "SEEK_GAP_SECONDS", 100):
+        assert asyncio.run(main()) == counts
+    assert asyncio.run(main()) == counts
 
 
 def _read(path, *calls, **video):
@@ -383,9 +562,9 @@ def test_a_turned_video_has_the_size_it_is_shown_in(clip, tmp_path):
 
 
 def test_the_chat_is_told_what_was_missed():
-    reason = gpt_video.SUBSCRIPTION_WITHOUT_VIDEO
+    reason = gpt_video.PREVIEW_WITHOUT_VIDEO
     heard = gpt_video.unseen_note(reason, silent=False)
-    assert "only heard the sound" in heard and "OpenAI API key" in heard
+    assert "only heard the sound" in heard and "/Codex_Login" in heard
     assert "left out" in gpt_video.unseen_note(reason, silent=True)
 
 
@@ -485,6 +664,11 @@ def test_transcribe_sends_the_video_and_asks_to_look_at_it(clip):
     assert sent["messages"][1]["content"] == [gpt_video.local_part(clip, look=True)]
     assert transcript.unseen_video is None
 
+    instructions = sent["messages"][0]["content"]
+    assert "supplied as audio" not in instructions and "JSON schema" in instructions
+
+    sampled = codex_util.CodexResponse(text="{}", sampled_video="Some pictures.")
+    assert _transcribe(clip, sampled)[0].sampled_video == "Some pictures."
     unseen = codex_util.CodexResponse(text="{}", unseen_video=gpt_video.REFUSED)
     assert _transcribe(clip, unseen)[0].unseen_video == gpt_video.REFUSED
 

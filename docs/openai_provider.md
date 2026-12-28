@@ -218,28 +218,48 @@ The STT bot's OpenAI GPT provider uses the same path; see
 
 ## Video
 
-GPT-6.3 Astra (`codex_aliases.VIDEO_INPUT_SINCE`) sees videos **with an OpenAI API
-key**, in the chat and in Transcribe. The model has a tool,
-[`video_read`](https://developers.openai.com/api/docs/guides/tools-video-understanding),
-and asks for the parts of a video that it wants to see. The bot uses its client mode
-(`uniborg/gpt_video.py`): it cuts the frames out of its own file with ffmpeg and sends
-them as JPEG. Nothing is uploaded or stored (`store: false`), so there is nothing to
-delete, and the size of the file does not matter.
+GPT-6.3 Astra (`codex_aliases.VIDEO_INPUT_SINCE`) sees videos in the chat and in
+Transcribe. How depends on who pays (`gpt_video.Way`, code in `uniborg/gpt_video.py`):
+
+- **With an OpenAI API key** the model has a tool,
+  [`video_read`](https://developers.openai.com/api/docs/guides/tools-video-understanding),
+  and asks for the parts of a video that it wants to see. The bot uses its client mode:
+  it cuts the frames out of its own file with ffmpeg and sends them as JPEG.
+- **On a ChatGPT subscription** (the shared Codex accounts or a user's own plan) the
+  Codex backend refuses the tool: "Unsupported tool type: video_read", last on
+  2026-12-28. There the bot sends pictures from the whole length of the video, each with
+  its time: two per second, at most 32 in a request, of at most 1024 pixels a side
+  (about 700 tokens each). A line under the answer says how many pictures the model saw
+  and how far apart they are. What shows only between two of them is missed.
+- **A preview login** (`/ChatGPT_Preview_Login`) has no room for pictures, so the model
+  only hears the video, and the user is told.
+
+If OpenAI refuses `video_read`, the same request goes out with pictures, and if it
+refuses these, with the sound alone. The user is told each time. All attempts use the
+same key or subscription, so a video never moves a request to another bill.
 
 - **Sound** goes along whole, as `input_audio`, so that a transcript misses nothing.
-  The API takes 20 minutes of it. In the chat, a model asks for the parts of a longer
-  video that it wants to hear, 20 minutes in total; Transcribe refuses such a video and
-  names Google AI Studio.
-- **Limits** of one answer: 200 frames, 100 per read, 40 MB of frames, 30 reads. The
-  model is told when it reaches one, and answers with what it has. A 768x432 frame
-  costs about 400 input tokens, and every read is a request that repeats the earlier
-  ones (mostly at the cached price).
-- **A ChatGPT subscription** (the shared Codex accounts or a user's own plan) takes no
-  video: the Codex backend answered "Unsupported tool type: video_read" on 2026-12-28.
-  The model gets the sound, and the user is told why. The same happens when the API
-  refuses a video.
-- Only the fakes in `tests/test_gpt_video.py` have exercised the frames so far; no
-  request with an API key has been made.
+  The API takes 20 minutes of it. In the chat, a model with the tool asks for the parts
+  of a longer video that it wants to hear, 20 minutes in total; without it, the video is
+  only seen. Transcribe refuses such a video and names Google AI Studio.
+- **Limits** of one answer with the tool: 200 frames, 100 per read, 40 MB of frames, 30
+  reads. The model is told when it reaches one, and answers with what it has. A 768x432
+  frame costs about 400 input tokens, and every read is a request that repeats the
+  earlier ones (mostly at the cached price).
+
+**What OpenAI gets and keeps.** The file itself stays on the bot's disk: nothing is
+uploaded to OpenAI's file storage, so no storage is used up and there is nothing to
+delete. But the frames that the model asks for, or the pictures, and the sound are sent
+to OpenAI. `store: false` only means that the response is not kept for later requests.
+[By default](https://developers.openai.com/api/docs/guides/your-data) the API's abuse
+monitoring logs, which can contain what was sent, are kept for up to 30 days, or longer
+where the law requires it. Images are also scanned for child abuse material and may be
+kept for a manual review. That page is about the API; for a subscription, the data
+settings of the ChatGPT account apply.
+
+**Checked live** on 2026-12-28 with synthetic clips of six seconds, whose codes were only
+on the screen: the chat and Transcribe read them with an API key (`video_read`) and on
+the shared subscription (pictures), also from a clip without sound.
 
 ## Migration
 

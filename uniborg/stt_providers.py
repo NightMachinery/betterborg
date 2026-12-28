@@ -351,10 +351,15 @@ def without_code_fence(text: str) -> str:
     return text[len(fence) : -len(fence)].removeprefix("json").strip()
 
 
-def json_prompt(prompt: str, schema) -> str:
+def json_prompt(prompt: str, schema, *, sees_video: bool = False) -> str:
     """PROMPT, asking for an answer in SCHEMA, for a model without schema support."""
-    return prompt + prompts.read("transcribe/json-format").format(
-        schema=json.dumps(schema.model_json_schema())
+    about_videos = "" if sees_video else prompts.read("transcribe/videos-as-audio")
+    return (
+        prompt
+        + about_videos
+        + prompts.read("transcribe/json-format").format(
+            schema=json.dumps(schema.model_json_schema())
+        )
     )
 
 
@@ -403,6 +408,9 @@ class GptTranscript:
     #: The model id on that backend.
     model: Optional[str] = None
     usage: Optional[codex_util.TokenUsage] = None
+    #: For the user: which pictures of the videos the model got, if not all it asked
+    #: for.
+    sampled_video: Optional[str] = None
     #: Why the model got only the sound of a video, if so.
     unseen_video: Optional[str] = None
 
@@ -539,11 +547,11 @@ async def transcribe_gpt(
             f"{gpt_label(route.model)} cannot hear audio. "
             "Choose a Gemini provider with /provider."
         )
-    parts = await _gpt_parts(
-        attachments, sees_video=codex_util.sees_video(route.model)
-    )
+    sees_video = codex_util.sees_video(route.model)
+    parts = await _gpt_parts(attachments, sees_video=sees_video)
+    instructions = json_prompt(prompt, schema, sees_video=sees_video)
     messages = [
-        {"role": "system", "content": json_prompt(prompt, schema)},
+        {"role": "system", "content": instructions},
         {"role": "user", "content": parts},
     ]
 
@@ -570,6 +578,7 @@ async def transcribe_gpt(
             backend=backend,
             model=model,
             usage=response.usage,
+            sampled_video=response.sampled_video,
             unseen_video=response.unseen_video,
         )
 

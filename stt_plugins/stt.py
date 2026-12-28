@@ -1352,8 +1352,9 @@ async def _run_gpt_job(
     text = format_transcription(
         raw, italics_marker=italics_marker, show_visuals=job.shows_visuals()
     )
-    if transcript.note:
-        text += f"\n\n{italics_marker}{transcript.note}{italics_marker}"
+    for note in (transcript.note, transcript.sampled_video):
+        if note:
+            text += f"\n\n{italics_marker}{note}{italics_marker}"
     return Transcription(
         text=text,
         raw=raw,

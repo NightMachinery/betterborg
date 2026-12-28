@@ -106,9 +106,11 @@ Only the sound is sent, and a line under the transcript says why, when
 - a file is above 2 GB, or in a format Google does not read, such as Matroska,
 - the provider is Vertex AI and the files are above 70 MB, since it has no uploads,
 - the upload fails, or
-- the model takes no video at all: 3.5 Transcribe, Antigravity, and GPT through Codex
-  or a ChatGPT plan. GPT with an OpenAI key sees videos of up to 20 minutes, of any
-  size ("Video" in [openai_provider.md](openai_provider.md)).
+- the model takes no video at all: 3.5 Transcribe and Antigravity.
+
+GPT Astra sees videos of up to 20 minutes, of any file size: with an OpenAI key the parts
+that it asks for, on Codex or a ChatGPT plan up to 32 pictures ("Video" in
+[openai_provider.md](openai_provider.md)).
 
 A video without sound that cannot be sent is refused with the reason. If the sound
 itself is above 70 MB, it is uploaded too, or made smaller where there are no uploads.

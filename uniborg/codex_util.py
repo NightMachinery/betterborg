@@ -59,8 +59,11 @@ class CodexResponse:
     previews_delivered: int = 0
     images_delivered: int = 0
     usage: Optional[TokenUsage] = None
+    #: For the user: which pictures of the videos the model got, if not what it asked
+    #: for (`gpt_video`).
+    sampled_video: Optional[str] = None
     #: Why the model got only the sound of a video, if so, and whether there was
-    #: a video without any (`gpt_video`).
+    #: a video without any.
     unseen_video: Optional[str] = None
     silent_video: bool = False
 
@@ -305,9 +308,9 @@ def hears_audio(model: Optional[str]) -> bool:
 
 
 def sees_video(model: Optional[str]) -> bool:
-    """MODEL, a Responses or provider-neutral GPT id, has the `video_read` tool.
+    """MODEL, a Responses or provider-neutral GPT id, takes videos (`gpt_video`).
 
-    Only the OpenAI API offers it the tool (`stream_codex_response`).
+    With an OpenAI key it has the `video_read` tool; a subscription gets pictures.
     """
     if openai_providers.is_neutral_gpt(model):
         model = openai_providers.backend_model(model, openai_providers.CODEX)
@@ -636,7 +639,7 @@ def _content_part_to_codex(part: dict) -> Optional[dict]:
             return {
                 "type": "input_image",
                 "image_url": image_url,
-                "detail": "low",
+                "detail": part["image_url"].get("detail") or "low",
             }
         #: Only a model that hears audio gets audio parts (`hears_audio`).
         return _audio_data_url_part(image_url)
@@ -729,43 +732,56 @@ def _video_refused(exc: CodexStreamError) -> bool:
     )
 
 
+def _video_ways(kwargs: dict):
+    """How `stream_codex_response` can show videos with KWARGS, and why not better."""
+    from uniborg.gpt_video import MODEL_WITHOUT_VIDEO, PREVIEW_WITHOUT_VIDEO, Way
+
+    if not sees_video(kwargs["model"]):
+        return [Way.SOUND], MODEL_WITHOUT_VIDEO
+    if kwargs.get("api_key") is not None:
+        return [Way.READ, Way.STILLS, Way.SOUND], None
+    if kwargs.get("plan_token") is not None:
+        return [Way.SOUND], PREVIEW_WITHOUT_VIDEO
+    #: The Codex backend answered "Unsupported tool type: video_read" on 2026-12-28.
+    return [Way.STILLS, Way.SOUND], None
+
+
 async def stream_codex_response(**kwargs) -> CodexResponse:
     """One answer; see `_stream_codex_response` for the arguments.
 
-    Videos in the messages (`gpt_video`) are shown to a model that can read
-    them, through the OpenAI API. Elsewhere, or if the API refuses them, the
-    model gets only their sound, and `unseen_video` of the response says why.
+    Videos in the messages are shown in the best way that the backend has, and in the
+    next one if it refuses that (`gpt_video.Way`). Every attempt has the same
+    credentials, so the videos never move a request to somebody else's bill. The
+    response says what the model did not see.
     """
     from uniborg import gpt_video, redaction
 
-    unseen = None
-    if not sees_video(kwargs["model"]):
-        unseen = gpt_video.MODEL_WITHOUT_VIDEO
-    elif kwargs.get("api_key") is None:
-        unseen = gpt_video.SUBSCRIPTION_WITHOUT_VIDEO
-    async with gpt_video.prepared(kwargs["messages"], unseen=unseen) as videos:
-        kwargs["messages"] = videos.messages
-        unseen = videos.unseen
-        if videos.reader is None:
-            response = await _route_codex_response(**kwargs)
-        else:
+    ways, reason = _video_ways(kwargs)
+    messages = kwargs.pop("messages")
+    usage = None
+    async with gpt_video.prepared(messages, ways, reason=reason) as attempts:
+        while True:
+            videos = await attempts.next()
+            reader = {"video_reader": videos.reader} if videos.reader else {}
             try:
                 response = await _route_codex_response(
-                    **kwargs, video_reader=videos.reader
+                    **kwargs, messages=videos.messages, **reader
                 )
             except CodexStreamError as exc:
-                if not _video_refused(exc):
+                if not (videos.shows and attempts.left and _video_refused(exc)):
                     raise
                 logger.warning(
                     "A GPT backend refused a video: %s",
                     redaction.describe(exc, secrets=(kwargs.get("api_key"),)),
                 )
-                unseen = gpt_video.REFUSED
-                kwargs["messages"] = videos.heard_messages
-                response = await _route_codex_response(**kwargs)
-        response.unseen_video = unseen
-        response.silent_video = videos.silent
-        return response
+                usage = _added_usage(usage, exc.response.usage)
+                attempts.refused()
+                continue
+            response.usage = _added_usage(usage, response.usage)
+            response.sampled_video = videos.sampled
+            response.unseen_video = videos.unseen
+            response.silent_video = videos.silent
+            return response
 
 
 async def _route_codex_response(**kwargs) -> CodexResponse:
@@ -881,7 +897,7 @@ async def _stream_codex_response(
 
     VIDEO_READER (`gpt_video.Reader`) answers the model's questions about the
     videos of MESSAGES. Each round of answers is a request of its own, which
-    repeats what came before, as nothing is stored at OpenAI.
+    repeats what came before, as `store` is off.
     """
     if plan_account_id is not None or codex_owner is not None:
         # The bot has no dispatcher for local or custom tools. Build the list

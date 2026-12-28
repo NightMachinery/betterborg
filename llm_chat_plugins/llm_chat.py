@@ -15292,6 +15292,8 @@ async def _generate_response(req: GenerationRequest) -> GenerationResult:
             finish_reason = codex_response.finish_reason
             has_image = codex_response.has_image
             usage = codex_response.usage
+            if codex_response.sampled_video:
+                warnings.append(codex_response.sampled_video)
             if codex_response.unseen_video:
                 warnings.append(
                     gpt_video.unseen_note(
