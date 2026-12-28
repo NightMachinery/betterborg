@@ -872,5 +872,28 @@ class UniborgWiringTests(unittest.TestCase):
         )
 
 
+class ReplyIdHereTests(unittest.TestCase):
+    def reply(self, peer=None, *, chat=types.PeerChannel(CHANNEL_ID)):
+        return types.Message(
+            id=50,
+            peer_id=chat,
+            message="",
+            date=NOW,
+            reply_to=types.MessageReplyHeader(reply_to_msg_id=7, reply_to_peer_id=peer),
+        )
+
+    def test_a_reply_in_the_same_chat_gives_its_id(self):
+        for peer in (None, types.PeerChannel(CHANNEL_ID)):
+            self.assertEqual(topics.reply_id_here(self.reply(peer)), 7)
+
+    def test_a_reply_to_another_chat_names_no_message_here(self):
+        message = self.reply(types.PeerChannel(CHANNEL_ID + 1))
+        self.assertIsNone(topics.reply_id_here(message))
+        self.assertIsNone(asyncio.run(topics.resolve_reply_target(message)))
+
+    def test_no_reply_gives_none(self):
+        self.assertIsNone(topics.reply_id_here(_in_topic(5, parent=None)))
+
+
 if __name__ == "__main__":
     unittest.main()

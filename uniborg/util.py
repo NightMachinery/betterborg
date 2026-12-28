@@ -55,6 +55,7 @@ from uniborg import guest_util
 from uniborg import request_limits
 from uniborg import shell_stream
 from uniborg import state_paths
+from uniborg import topics
 import telethon
 from telethon import TelegramClient, events
 import telethon.utils
@@ -664,7 +665,7 @@ async def _messages_to_download(event) -> dict:
     processed_group_ids = set()
     k = 30
 
-    rep_id = event.message.reply_to_msg_id
+    rep_id = topics.reply_id_here(event.message)
     if rep_id:
         replied_message = await a.get_messages(event.chat, ids=rep_id)
         if replied_message:

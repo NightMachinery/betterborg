@@ -190,6 +190,20 @@ def private_message_topic_id(message) -> Optional[int]:
     return private_topic_id(message)
 
 
+def reply_id_here(message) -> Optional[int]:
+    """The id MESSAGE replies to; None for no reply, or one to another chat's message.
+
+    Each group and channel numbers its messages separately, so the id of a
+    message elsewhere names an unrelated one here.
+    """
+    header = getattr(message, "reply_to", None)
+    if isinstance(header, types.MessageReplyHeader):
+        peer = header.reply_to_peer_id
+        if peer is not None and tl_utils.get_peer_id(peer) != message.chat_id:
+            return None
+    return getattr(message, "reply_to_msg_id", None)
+
+
 async def resolve_reply_target(
     message,
     *,
@@ -219,7 +233,7 @@ async def resolve_reply_target(
     `message.client.get_messages`. A parent that fails to load counts as a
     real reply, since only a loaded parent can show it is a topic root.
     """
-    reply_to_msg_id = getattr(message, "reply_to_msg_id", None)
+    reply_to_msg_id = reply_id_here(message)
     if not reply_to_msg_id:
         return None
     parent = (context_messages_by_id or {}).get(reply_to_msg_id)
