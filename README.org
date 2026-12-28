@@ -384,7 +384,9 @@ Connection failures report a specific network diagnosis and exception types;
 see [[file:docs/codex_errors.md][Codex network errors]] for troubleshooting.
 The =codex_users= roster stores names and separate Codex/image access flags.
 Bot admins can use =/codexUsers= to toggle those grants and manage personal
-default models and per-model reasoning effort. Its compact overview omits
+default models and per-model reasoning effort. The same panel allows Codex in the
+Transcribe bot and sets the user's transcription provider and model there; see
+[[file:docs/stt_models.md][docs/stt_models.md]]. Its compact overview omits
 unknown Telegram profile/contact fields and shows configured personal API-key
 provider names without exposing key values.
 Known private contact appears as *Started*. Pages contain at most eight users

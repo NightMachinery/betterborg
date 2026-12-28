@@ -103,6 +103,13 @@ def config(*ids, valid=True, users=()):
     )
 
 
+def _prefs(*, model, thinking_by_model=None):
+    """Preferences that keep MODEL as it is, unlike `UserPrefs`."""
+    return SimpleNamespace(
+        model=model, thinking_by_model=thinking_by_model or {}, gemini_provider=None
+    )
+
+
 class CodexUsersTests(unittest.TestCase):
     def setUp(self):
         self.entity = SimpleNamespace(
@@ -227,7 +234,7 @@ class CodexUsersTests(unittest.TestCase):
         roster_user = llm_chat_config.CodexUser(123, "Configured Name", False, True)
         cfg = config(users=(roster_user,))
         event = Event()
-        prefs = SimpleNamespace(model=OPENAI_CODEX_SOL, thinking_by_model={})
+        prefs = _prefs(model=OPENAI_CODEX_SOL)
         with patch.object(
             llm_chat.llm_chat_config, "load_config", return_value=cfg
         ), patch.object(
@@ -250,7 +257,7 @@ class CodexUsersTests(unittest.TestCase):
 
     def test_detail_shows_exact_unknown_current_default(self):
         event = Event("123")
-        prefs = SimpleNamespace(
+        prefs = llm_chat.UserPrefs(
             model="provider/a-very-custom-model", thinking_by_model={}
         )
         with patch.object(
@@ -278,7 +285,7 @@ class CodexUsersTests(unittest.TestCase):
         text = send.await_args.args[1]
         self.assertIn("<b>Ada Lovelace</b>", text)
         self.assertIn("· <code>123</code>", text)
-        self.assertIn("provider/custom_default · Codex on · Images off", text)
+        self.assertIn("provider/custom_default · Codex on · Images off · Transcribe on", text)
         self.assertEqual(send.await_args.kwargs["parse_mode"], "html")
         set_model.assert_not_called()
 
@@ -456,7 +463,7 @@ class CodexUsersTests(unittest.TestCase):
         ) as update, patch.object(
             llm_chat.user_manager,
             "get_prefs",
-            return_value=SimpleNamespace(model="saved", thinking_by_model={}),
+            return_value=_prefs(model="saved"),
         ):
             asyncio.run(llm_chat.callback_handler(event))
         update.assert_called_once_with(123, capability="codex_enabled", enabled=True)
@@ -573,7 +580,7 @@ class CodexUsersTests(unittest.TestCase):
         self.assertIn(b"cu:p:2", payloads)
 
     def test_picker_model_callback_payloads_fit_telegram_limit(self):
-        prefs = SimpleNamespace(model="unknown/current", thinking_by_model={})
+        prefs = llm_chat.UserPrefs(model="unknown/current", thinking_by_model={})
         event = Event()
         with patch.object(
             llm_chat.llm_chat_config, "load_config", return_value=config(123)
@@ -600,7 +607,7 @@ class CodexUsersTests(unittest.TestCase):
         self.assertTrue(any(GPT_SOL in label for label in labels))
 
     def test_picker_shows_full_model_ids_and_current_model_effort(self):
-        prefs = SimpleNamespace(
+        prefs = llm_chat.UserPrefs(
             model=GPT_SOL,
             thinking_by_model={GPT_SOL: "high"},
         )
@@ -635,7 +642,7 @@ class CodexUsersTests(unittest.TestCase):
         self.assertTrue(all(len(data.encode()) <= 64 for data in callbacks))
 
     def test_picker_checks_model_default_when_no_effort_is_stored(self):
-        prefs = SimpleNamespace(
+        prefs = llm_chat.UserPrefs(
             model=OPENAI_CODEX_ASTRA,
             thinking_by_model={},
         )
@@ -744,7 +751,7 @@ class CodexUsersTests(unittest.TestCase):
             with self.subTest(cfg=cfg, model=model, level=level):
                 event = Event()
                 event.data = f"cu:r:123:{level}".encode()
-                prefs = SimpleNamespace(model=model, thinking_by_model={})
+                prefs = _prefs(model=model)
                 with patch.object(
                     llm_chat, "_codex_users_admin", new=AsyncMock(return_value=True)
                 ), patch.object(
@@ -783,9 +790,8 @@ class CodexUsersTests(unittest.TestCase):
     def test_detail_shows_supported_reasoning_and_discoverable_button(self):
         roster = llm_chat_config.CodexUser(123, None, True, False)
         event = Event()
-        prefs = SimpleNamespace(
-            model=OPENAI_CODEX_SOL,
-            thinking_by_model={OPENAI_CODEX_SOL: "high"},
+        prefs = _prefs(
+            model=OPENAI_CODEX_SOL, thinking_by_model={OPENAI_CODEX_SOL: "high"}
         )
         with patch.object(
             llm_chat.llm_chat_config,
@@ -815,7 +821,7 @@ class CodexUsersTests(unittest.TestCase):
 
     def test_detail_and_picker_omit_reasoning_for_unsupported_model(self):
         event = Event()
-        prefs = SimpleNamespace(model="provider/no-reasoning", thinking_by_model={})
+        prefs = llm_chat.UserPrefs(model="provider/no-reasoning", thinking_by_model={})
         with patch.object(
             llm_chat.llm_chat_config, "load_config", return_value=config(123)
         ), patch.object(
@@ -905,7 +911,7 @@ class CodexUsersTests(unittest.TestCase):
             asyncio.run(llm_chat._show_codex_users(event))
         text = send.await_args.args[1]
         self.assertIn("• <b>Ada Lovelace</b> · <code>123</code>", text)
-        self.assertIn("Gemini Flash (Latest) · Codex off · Images off", text)
+        self.assertIn("Gemini Flash (Latest) · Codex off · Images off · Transcribe off", text)
         self.assertNotIn("Unknown", text)
         self.assertNotIn("Contact:", text)
         self.assertNotIn("Keys:", text)

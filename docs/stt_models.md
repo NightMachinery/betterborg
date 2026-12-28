@@ -129,11 +129,27 @@ that model, but no other model is tried, and its last error is shown. When it
 refuses the key (as 2.5 Flash does for new keys), the user is told to pick
 another model.
 
-Preferences are saved per user under `~/.borg/stt_preferences/`: `provider`
+Preferences are saved per user in the table `stt_preferences` of the API-key
+database (`uniborg/stt_preferences.py`), which the chat bot shares: `provider`
 selects the endpoint and `provider_models` maps each provider to a model id
 or `auto`. The legacy `model` field remains readable and is maintained for
 AI Studio. A saved model that its provider's menu no longer offers counts as
-Auto. API keys remain in the existing private API-key database.
+Auto. Older releases kept them in files under `~/.borg/stt_preferences/`; the bot
+copies those when it starts, for users without a row, and leaves the files.
+
+### What an admin can set
+
+In the chat bot, a bot admin sees each roster user's transcription provider,
+model and GPT backend in the detail panel of `/codexUsers`, and changes them with
+**🎙 Transcribe**. A change applies to the user's next file. "no key" marks a
+provider that would ask the user for a key first. Antigravity is not offered,
+since it runs on an admin's own Google plan.
+
+**Enable in Transcribe** lets the user transcribe on the shared Codex accounts
+(`stt_enabled` in the roster). Until it is pressed, this follows the user's Codex
+grant; afterwards the two are independent, so a user can have Codex in only one of
+the bots. Enabling it for someone whose provider has no key also moves them to
+OpenAI GPT, as they could not transcribe otherwise.
 
 Two words used below: a **media model** is a general Gemini model, which gets
 the bot's transcription prompt and a JSON schema, and reads audio, video and
@@ -265,7 +281,7 @@ request is made.
 
 - **Where it runs.** `/openaiProvider` in the STT bot offers chat's backends
   except OpenRouter: the user's OpenAI key, Codex (for users with Codex
-  access, decided by the chat bot's `llm_chat_config`), the personal ChatGPT
+  access in Transcribe, see "What an admin can set"), the personal ChatGPT
   plan, and the two Auto orders. The choice is saved apart from chat's, as
   `openai_provider` in the STT preferences. The default is chat's: the
   OpenAI key, or Codex when there is no key and the user has access, with a

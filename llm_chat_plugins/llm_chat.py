@@ -192,6 +192,7 @@ from uniborg import chatgpt_plan, codex_device, codex_pool, codex_util
 from uniborg import key_sharing
 from uniborg import key_usage
 from uniborg import openai_providers
+from uniborg import stt_models, stt_preferences, stt_providers
 from uniborg import title_util
 from uniborg.command_pattern import LINE_ARGUMENT, line_argument
 from uniborg import topic_titles
@@ -10165,6 +10166,8 @@ CODEX_USERS_ADD_PENDING = {}
 TELEGRAM_SIGNED_ID_MAX = 2**63 - 1
 TELEGRAM_TEXT_UTF16_LIMIT = 4096
 CODEX_USERS_PAYLOAD_MARGIN = 32
+#: The settings of the Transcribe bot, which `/codexUsers` shows and changes.
+STT_PREFERENCES = stt_preferences.SttPreferences()
 
 
 class CodexUserRequestedPeer(bot_util.UserMessage):
@@ -10539,6 +10542,10 @@ def _codex_users_key_names(user_id: int) -> tuple[str, ...]:
     return tuple(names)
 
 
+def _on_off(enabled: bool) -> str:
+    return "on" if enabled else "off"
+
+
 def _codex_user_overview_entry(user, *, fallback: bool = False) -> str:
     configured_user, name, model, telegram_name, username, contact_at = user
     dynamic_limit = 32 if fallback else 64
@@ -10570,6 +10577,7 @@ def _codex_user_overview_entry(user, *, fallback: bool = False) -> str:
     lines.append(
         f"  {_html_dynamic(_model_display_name(model), model_limit)}"
         f" · Codex {codex_state} · Images {image_state}"
+        f" · Transcribe {_on_off(configured_user.may(llm_chat_config.STT_CAPABILITY))}"
     )
     if contact_at is not None:
         lines.append("  Contact: Started")
@@ -10762,7 +10770,173 @@ def _codex_user_access_text(configured_user) -> str:
         image_state = "paused while Codex grant is off"
     else:
         image_state = "on" if configured_user.imagegen_enabled else "off"
-    return f"Personal Codex grant: {codex_state}\nPersonal image grant: {image_state}"
+    stt_state = _on_off(configured_user.may(llm_chat_config.STT_CAPABILITY))
+    if configured_user.stt_enabled is None:
+        stt_state += " (follows the Codex grant)"
+    return (
+        f"Personal Codex grant: {codex_state}\n"
+        f"Personal image grant: {image_state}\n"
+        f"Codex in Transcribe: {stt_state}"
+    )
+
+
+def _stt_provider_usable(configured_user, provider: str) -> bool:
+    """Whether CONFIGURED_USER can transcribe with PROVIDER without a new key."""
+    user_id = configured_user.id
+    if provider != stt_providers.OPENAI:
+        return bool(llm_db.get_api_key(user_id=user_id, service=provider))
+    if STT_PREFERENCES.openai_backend(user_id) == openai_providers.CHATGPT_PLAN:
+        return chatgpt_plan.linked(user_id)
+    codex_access = configured_user.may(llm_chat_config.STT_CAPABILITY)
+    return codex_access or bool(
+        key_sharing.chain(
+            user_id, "openai", codex_access=codex_access, own_key=_own_api_key
+        )
+    )
+
+
+def _codex_user_stt_text(configured_user) -> str:
+    """The Transcribe bot's settings of CONFIGURED_USER, as HTML lines."""
+    user_id = configured_user.id
+    provider = STT_PREFERENCES.provider(user_id)
+    choice = STT_PREFERENCES.model(user_id)
+    model = (
+        stt_models.AUTO_LABEL
+        if choice == stt_models.AUTO
+        else stt_models.label_for(choice)
+    )
+    lines = [f"Provider: {_html_dynamic(stt_providers.PROVIDERS[provider].label)}"]
+    if provider == stt_providers.OPENAI:
+        backend = STT_PREFERENCES.openai_backend(user_id)
+        lines.append(f"GPT runs on: {openai_providers.LABELS[backend]}")
+    lines.append(f"Model: {_html_dynamic(model)}")
+    if not _stt_provider_usable(configured_user, provider):
+        lines.append("⚠️ They have no key for this provider, so the bot asks for one.")
+    return "\n".join(lines)
+
+
+def _use_gpt_if_no_key(configured_user) -> bool:
+    """Moves CONFIGURED_USER's transcriptions to GPT if they cannot run now."""
+    if _stt_provider_usable(
+        configured_user, STT_PREFERENCES.provider(configured_user.id)
+    ):
+        return False
+    STT_PREFERENCES.set_provider(configured_user.id, stt_providers.OPENAI)
+    return True
+
+
+def _codex_user_stt_buttons(configured_user) -> list:
+    """The rows of the Transcribe panel: providers, models, GPT backends."""
+    user_id = configured_user.id
+    provider = STT_PREFERENCES.provider(user_id)
+
+    def button(label: str, data: str, *, current: bool):
+        return tg_compat.callback_button(
+            f"✅ {label}" if current else label, data=f"cu:{data}"
+        )
+
+    rows = []
+    for value, spec in stt_providers.PROVIDERS.items():
+        if value == stt_providers.ANTIGRAVITY:
+            #: It runs on an admin's own Google plan.
+            continue
+        label = spec.label
+        if not _stt_provider_usable(configured_user, value):
+            label += " · no key"
+        rows.append(
+            [button(label, f"sp:{user_id}:{value}", current=value == provider)]
+        )
+    if provider == stt_providers.OPENAI:
+        backend = STT_PREFERENCES.openai_backend(user_id)
+        for value in stt_providers.OPENAI_BACKEND_CHOICES:
+            if value == openai_providers.CHATGPT_PLAN and not (
+                value == backend or chatgpt_plan.linked(user_id)
+            ):
+                continue
+            rows.append(
+                [
+                    button(
+                        f"On {openai_providers.LABELS[value]}",
+                        f"sb:{user_id}:{value}",
+                        current=value == backend,
+                    )
+                ]
+            )
+    current_slug = stt_models.slug_for_choice(STT_PREFERENCES.model(user_id))
+    rows += util.build_menu(
+        [
+            button(
+                f"🎙 {label}",
+                f"sm:{user_id}:{provider}:{slug}",
+                current=slug == current_slug,
+            )
+            for slug, label in stt_providers.model_options(provider).items()
+        ],
+        n_cols=2,
+    )
+    rows.append(
+        [tg_compat.callback_button("⬅️ Back to user", data=f"cu:u:{user_id}")]
+    )
+    return rows
+
+
+async def _show_codex_user_stt(event, target_id: int) -> bool:
+    """TARGET_ID's Transcribe settings, in the message of the panel."""
+    config = llm_chat_config.load_config()
+    eligible, target = await _eligible_codex_target(target_id, config)
+    if not eligible:
+        return False
+    configured_user, entity = target
+    name = configured_user.name or _codex_user_name(target_id, entity)
+    text = (
+        f"<b>Transcribe settings of {_html_dynamic(name, 180)}</b> ({target_id})\n\n"
+        f"{_codex_user_stt_text(configured_user)}\n\n"
+        "A change applies to their next file. Each provider keeps its own model (🎙)."
+    )
+    try:
+        await event.edit(
+            f"{BOT_META_INFO_PREFIX}{text}",
+            buttons=_codex_user_stt_buttons(configured_user),
+            parse_mode="html",
+        )
+    except errors.rpcerrorlist.MessageNotModifiedError:
+        pass
+    return True
+
+
+async def _codex_users_stt_press(event, parts: list) -> str:
+    """Applies a button of the Transcribe panel; returns the feedback.
+
+    PARTS is `cu:sp:USER:PROVIDER`, `cu:sb:USER:BACKEND` or
+    `cu:sm:USER:PROVIDER:MODEL_SLUG`, split. Raises ValueError for a button that
+    is not offered, and `stt_preferences.PreferencesError` when saving failed.
+    """
+    action, target_id, value = parts[1], int(parts[2]), parts[3]
+    config = llm_chat_config.load_config()
+    eligible, _ = await _eligible_codex_target(target_id, config)
+    if not eligible or value == stt_providers.ANTIGRAVITY:
+        raise ValueError
+    if action == "sp" and len(parts) == 4:
+        STT_PREFERENCES.set_provider(target_id, value)
+        return f"Transcribe provider: {stt_providers.PROVIDERS[value].label}"
+    elif action == "sb" and len(parts) == 4:
+        STT_PREFERENCES.set_openai_backend(target_id, value)
+        return f"GPT transcription runs on: {openai_providers.LABELS[value]}"
+    elif action == "sm" and len(parts) == 5:
+        slug = parts[4]
+        if (
+            value != STT_PREFERENCES.provider(target_id)
+            or slug not in stt_providers.model_options(value)
+        ):
+            raise ValueError
+        model = stt_models.model_for_slug(slug)
+        STT_PREFERENCES.set_model(
+            target_id, stt_models.AUTO if model is None else model.model_id
+        )
+        label = stt_models.AUTO_LABEL if model is None else model.label
+        return f"Transcribe model: {label}"
+    else:
+        raise ValueError
 
 
 async def _show_codex_user_detail(
@@ -10788,6 +10962,7 @@ async def _show_codex_user_detail(
         )
     codex_action = "Disable" if configured_user.codex_enabled else "Enable"
     image_action = "Disable" if configured_user.imagegen_enabled else "Enable"
+    stt_enabled = configured_user.may(llm_chat_config.STT_CAPABILITY)
     buttons = util.build_menu(
         [
             tg_compat.callback_button(
@@ -10798,6 +10973,11 @@ async def _show_codex_user_detail(
                 f"{image_action} images",
                 data=f"cu:a:{target_id}:i:{int(not configured_user.imagegen_enabled)}",
             ),
+            tg_compat.callback_button(
+                f"{'Disable' if stt_enabled else 'Enable'} in Transcribe",
+                data=f"cu:a:{target_id}:t:{int(not stt_enabled)}",
+            ),
+            tg_compat.callback_button("🎙 Transcribe", data=f"cu:st:{target_id}"),
             tg_compat.callback_button("Model / effort", data=f"cu:models:{target_id}"),
             tg_compat.callback_button(
                 "OpenAI share: "
@@ -10862,9 +11042,17 @@ async def _show_codex_user_detail(
             reasoning.options[reasoning.current_value], 180
         )
 
+    model_text += (
+        "\nGPT provider: "
+        + openai_providers.LABELS[user_manager.get_openai_provider(target_id)]
+        + "\nGemini provider: "
+        + gemini_providers.CHAT_LABELS[user_manager.get_gemini_provider(target_id)]
+    )
+
     text = (
         "<b>Identity</b>\n" + "\n".join(identity_lines) + f"\nBot contact: {contact}"
         f"\n\n<b>Model</b>\n{model_text}"
+        f"\n\n<b>Transcribe bot</b>\n{_codex_user_stt_text(configured_user)}"
         f"\n\n<b>Access</b>\n{_codex_user_access_text(configured_user)}"
         f"\n{_admin_share_user_text(target_id, codex_enabled=configured_user.codex_enabled)}"
         f"\n\n<b>API keys</b>\n{keys_text}"
@@ -13137,11 +13325,23 @@ async def callback_handler(event):
                     raise ValueError
                 await event.answer()
                 return
+            if len(parts) == 3 and parts[1] == "st":
+                if not await _show_codex_user_stt(event, int(parts[2])):
+                    raise ValueError
+                await event.answer()
+                return
+            if len(parts) in (4, 5) and parts[1] in ("sp", "sb", "sm"):
+                feedback = await _codex_users_stt_press(event, parts)
+                if not await _show_codex_user_stt(event, int(parts[2])):
+                    raise ValueError
+                await event.answer(feedback)
+                return
             if len(parts) == 5 and parts[1] == "a":
                 target_id = int(parts[2])
                 capability = {
                     "c": "codex_enabled",
                     "i": "imagegen_enabled",
+                    "t": llm_chat_config.STT_CAPABILITY,
                 }.get(parts[3])
                 if capability is None or parts[4] not in ("0", "1"):
                     raise ValueError
@@ -13151,7 +13351,7 @@ async def callback_handler(event):
                     raise ValueError
                 enabled = parts[4] == "1"
                 try:
-                    await asyncio.to_thread(
+                    updated = await asyncio.to_thread(
                         llm_chat_config.update_user_access,
                         target_id,
                         capability=capability,
@@ -13164,11 +13364,24 @@ async def callback_handler(event):
                         alert=True,
                     )
                     return
+                state = "enabled" if enabled else "disabled"
+                label = {
+                    "codex_enabled": "Codex",
+                    "imagegen_enabled": "Image generation",
+                    llm_chat_config.STT_CAPABILITY: "Transcribe",
+                }[capability]
+                feedback = f"{label} personal grant {state}"
+                if capability == llm_chat_config.STT_CAPABILITY and enabled:
+                    target = next(
+                        user
+                        for user in llm_chat_config.configured_users(updated)
+                        if user.id == target_id
+                    )
+                    if _use_gpt_if_no_key(target):
+                        feedback += ". They had no key there, so it now uses GPT."
                 if not await _show_codex_user_detail(event, target_id, edit=True):
                     raise ValueError
-                state = "enabled" if enabled else "disabled"
-                label = "Codex" if capability == "codex_enabled" else "Image generation"
-                await event.answer(f"{label} personal grant {state}")
+                await event.answer(feedback)
                 return
             if len(parts) == 4 and parts[1] == "m":
                 target_id = int(parts[2])
@@ -13210,6 +13423,9 @@ async def callback_handler(event):
                     raise ValueError
                 await event.answer(feedback)
                 return
+        except stt_preferences.PreferencesError as exc:
+            await event.answer(str(exc), alert=True)
+            return
         except (ValueError, OverflowError):
             pass
         await event.answer("This Codex user menu is invalid or stale.", alert=True)

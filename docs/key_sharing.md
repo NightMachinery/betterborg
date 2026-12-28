@@ -85,7 +85,9 @@ to the admin's key; when the key runs out of credit, their messages fall back
 to Codex ([openai_provider.md](openai_provider.md)).
 
 Codex access comes from the roster (`/codexUsers`) or from being a bot admin; no
-chat gives it. The `/keys` display only knows the roster's grant.
+chat gives it. The `/keys` display only knows the roster's grant. In the Transcribe
+bot, the roster can grant or refuse Codex separately
+([stt_models.md](stt_models.md)), and the admin share follows that there.
 
 ## Usage
 
