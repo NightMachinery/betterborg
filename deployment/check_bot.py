@@ -114,6 +114,13 @@ def _antigravity() -> str:
     return f"{len(needed)} endpoints open to this user"
 
 
+def _admins(env) -> str:
+    from uniborg import util
+
+    sources = [name for name in ("borg_admins_file", "borg_admins") if env.get(name)]
+    return f"{len(util.admins)} from {' and '.join(sources) or 'no setting'}"
+
+
 def _plugin(path: Path) -> str:
     compile(path.read_text(), str(path), "exec")
     import uniborg  #: Its imports are most of what can fail in a bare environment.
@@ -127,6 +134,7 @@ def checks(name: str, env):
     run_dir, state = Path(env["borg_run_dir"]), HOME / ".borg"
     keys = env.get("borg_llm_db_path") or state / "llm_api_keys/llm_api_keys.db"
     yield "code", lambda: _plugin(next((REPOSITORY / bot.plugins).glob("[!.]*.py")))
+    yield "admins", lambda: _admins(env)
     yield "session", lambda: _session(run_dir / f"{bot.session}.session")
     yield "API key database", lambda: _database(Path(keys))
     for folder in (run_dir, *(state / each for each in bot.writes)):

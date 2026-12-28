@@ -3,6 +3,7 @@
 import importlib.util
 import os
 from pathlib import Path
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -56,7 +57,12 @@ def test_a_check_tells_what_works_and_what_does_not(tmp_path):
     def check():
         return subprocess.run(
             [sys.executable, str(_PATH), "tts", "--check"],
-            env={**os.environ, "HOME": str(tmp_path), "borg_run_dir": str(run)},
+            env={
+                **{k: v for k, v in os.environ.items() if k != "borg_admins_file"},
+                "HOME": str(tmp_path),
+                "borg_run_dir": str(run),
+                "borg_admins": "1001",
+            },
             capture_output=True,
             text=True,
         )
@@ -77,3 +83,4 @@ def test_a_check_tells_what_works_and_what_does_not(tmp_path):
     second = check()
     assert second.returncode == 0, second.stdout + second.stderr
     assert "session: logged in" in second.stdout
+    assert re.search(r"admins: \d+ from borg_admins\n", second.stdout)
