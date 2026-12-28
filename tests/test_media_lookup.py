@@ -1,4 +1,5 @@
 import asyncio
+import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -242,3 +243,12 @@ def test_a_fence_that_telegram_may_read_otherwise_protects_nothing():
 
 def test_the_media_profile_drops_repeated_marks_too():
     assert "![" not in media_lookup.markdown(f"See !![x]({ALIEN}) and !!![y]({ALIEN})")
+
+
+def test_long_runs_of_a_character_are_filtered_at_once():
+    spaces = " " * 16_000
+    start = time.monotonic()
+    for text in ("<" + spaces, f"<{spaces}/{spaces}", "!" * 32_000, "`" * 32_000):
+        media_lookup.without_remote_media(text)
+        media_lookup.markdown(text)
+    assert time.monotonic() - start < 1

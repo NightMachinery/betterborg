@@ -151,7 +151,7 @@ def _imdb_first(lines):
 
 #: HTML that loads a file or adds buttons. New `tg-` tags count until listed here.
 _ACTIVE_TAG = re.compile(
-    r"<(?=\s*/?\s*(?:(?:img|image|picture|source|video|audio|iframe|embed|object)\b"
+    r"<(?=\s*(?:/\s*)?(?:(?:img|image|picture|source|video|audio|iframe|embed|object)\b"
     r"|tg-(?!(?:spoiler|math|math-block|time|emoji|reference)(?![\w-]))))",
     re.IGNORECASE,
 )
@@ -222,7 +222,7 @@ def markdown(text, *, images=True):
                 has_image = True
             continue
         # Rich Markdown can also embed media using raw HTML and inline syntax.
-        line = re.sub(r"!+\[", "[", line).replace("<", "&lt;").replace(">", "&gt;")
+        line = re.sub(r"(?<!!)!+\[", "[", line).replace("<", "&lt;").replace(">", "&gt;")
         if candidate.startswith("|"):
             linked_urls.update(url for _, url in SOURCE_LINK.findall(line))
         elif SOURCE_LINK.search(line):
