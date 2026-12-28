@@ -7,9 +7,9 @@ HTTP clients are created inside the STT proxy context, including key validation.
 import asyncio
 import base64
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import partial
-from typing import Optional
+from typing import Dict, Optional
 
 import httpx
 
@@ -20,6 +20,7 @@ from uniborg import (
     codex_util,
     gemini_providers,
     key_sharing,
+    key_usage,
     openai_providers,
     prompts,
     stt_models,
@@ -361,6 +362,8 @@ class GptRoute:
     #: The user's own OpenAI key when it has credit: the only key that stands
     #: in while the Codex gate is down.
     own_key: Optional[str] = None
+    #: Whose each of `keys` is.
+    owners: Dict[str, int] = field(default_factory=dict, repr=False)
 
 
 @dataclass(frozen=True)
@@ -369,6 +372,12 @@ class GptTranscript:
     raw: str
     #: Why the backend that answered did, for the user.
     note: Optional[str] = None
+    #: Whose access paid (`key_usage`); None for the user's own ChatGPT plan.
+    payer_id: Optional[int] = None
+    backend: Optional[str] = None
+    #: The model id on that backend.
+    model: Optional[str] = None
+    usage: Optional[codex_util.TokenUsage] = None
 
 
 async def gpt_route(
@@ -412,6 +421,7 @@ async def gpt_route(
         fallback=route.fallback,
         note=route.note,
         own_key=own.api_key if own is not None and own.api_key in fresh else None,
+        owners={c.api_key: c.owner_id for c in credentials},
     )
 
 
@@ -484,17 +494,25 @@ async def transcribe_gpt(
         {"role": "user", "content": await _gpt_parts(attachments)},
     ]
 
-    async def respond(backend, **credentials):
+    async def respond(backend, *, payer_id=None, **credentials):
+        model = openai_providers.backend_model(route.model, backend)
         response = await codex_util.stream_codex_response(
             event=None,
             response_message=None,
-            model=openai_providers.backend_model(route.model, backend),
+            model=model,
             messages=messages,
             reasoning_effort=reasoning_effort,
             max_retries=0,
             **credentials,
         )
-        return response.text
+        return GptTranscript(
+            response.text,
+            note,
+            payer_id=payer_id,
+            backend=backend,
+            model=model,
+            usage=response.usage,
+        )
 
     last_error = None
     keys, note = route.keys, route.note
@@ -506,7 +524,9 @@ async def transcribe_gpt(
                 )
             for key in keys:
                 try:
-                    return GptTranscript(await respond(backend, api_key=key), note)
+                    return await respond(
+                        backend, api_key=key, payer_id=route.owners.get(key)
+                    )
                 except Exception as exc:
                     if key_sharing.classify_key_failure(exc) is None:
                         raise
@@ -515,7 +535,7 @@ async def transcribe_gpt(
                     last_error = exc
         elif backend == openai_providers.CODEX:
             try:
-                return GptTranscript(await respond(backend), note)
+                return await respond(backend, payer_id=key_usage.CODEX_PAYER)
             except codex_util.CodexStreamError as exc:
                 own_key_p = route.fallback == openai_providers.OPENAI and route.own_key
                 if exc.gate_down and own_key_p:
@@ -528,14 +548,14 @@ async def transcribe_gpt(
         elif backend == openai_providers.CHATGPT_PLAN:
             if await asyncio.to_thread(chatgpt_plan.device_linked, user_id):
                 #: The user's own pool; it rotates across the accounts.
-                return GptTranscript(await respond(backend, codex_owner=user_id), note)
+                return await respond(backend, codex_owner=user_id)
             try:
                 token = (
                     await asyncio.to_thread(chatgpt_plan.credentials, user_id)
                 )[0]
             except chatgpt_plan.PlanError:
                 raise GptTranscriptionError(PLAN_CONNECT_NEEDED) from None
-            return GptTranscript(await respond(backend, plan_token=token), note)
+            return await respond(backend, plan_token=token)
         elif backend is not None:
             raise ValueError(f"Unknown GPT backend: {backend!r}")
     raise last_error or GptTranscriptionError("No GPT backend is available.")

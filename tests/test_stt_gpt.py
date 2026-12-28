@@ -13,6 +13,7 @@ from uniborg import (
     codex_aliases,
     codex_util,
     key_sharing,
+    key_usage,
     openai_providers,
     stt_models,
     stt_providers,
@@ -134,8 +135,24 @@ class GptTranscriptionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             [call.get("api_key") for call in self.calls], ["sk-one", "sk-two", None]
         )
+        self.assertEqual(
+            (transcript.payer_id, transcript.model),
+            (key_usage.CODEX_PAYER, OPENAI_CODEX_ASTRA),
+        )
         self.assertIsNotNone(await self.quota.key_spent_until("sk-one"))
         self.assertEqual(self.calls[2]["model"], OPENAI_CODEX_ASTRA)
+
+    async def test_the_owner_of_the_key_that_answered_is_the_payer(self):
+        route = stt_providers.GptRoute(
+            GPT_ASTRA,
+            openai_providers.OPENAI,
+            keys=("sk-one", "sk-two"),
+            owners={"sk-one": 1, "sk-two": 7},
+        )
+        transcript = await self._transcribe(
+            route, [_Attachment("audio/ogg")], outcomes=[_KeyFailure(), "done"]
+        )
+        self.assertEqual((transcript.payer_id, transcript.backend), (7, "openai"))
 
     async def test_a_model_that_cannot_hear_is_refused_before_any_request(self):
         route = stt_providers.GptRoute(GPT_ASTRA, openai_providers.CODEX)

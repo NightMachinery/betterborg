@@ -30,7 +30,7 @@ import tempfile
 import unittest
 from contextlib import ExitStack
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import ANY, AsyncMock, patch
 
 from telethon.tl.types import (
     Document,
@@ -2682,6 +2682,7 @@ class TopicTitleHookTests(_BotChatCase):
                 api_keys={"gemini": "gemini-key", "vertex": "vertex-key"},
                 api_user_id=USER_ID,
                 gemini_provider="vertex",
+                on_answer=ANY,
             ),
         )
 

@@ -9,7 +9,7 @@ message, and `speak` turns them into one voice message, kept on disk
 
 import asyncio
 import base64
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 import hashlib
 from pathlib import Path
@@ -72,6 +72,9 @@ class Speech:
     data: bytes
     #: The best model was used up, so the lighter one spoke.
     lighter_p: bool = False
+    #: What made it just now; None for a kept one.
+    model: Optional[str] = field(default=None, compare=False)
+    spoken_by: Optional[Voice] = field(default=None, compare=False)
 
     @property
     def seconds(self) -> int:
@@ -192,7 +195,9 @@ async def speak(
                     mime_type="audio/ogg",
                 ),
             )
-            return Speech(data, lighter_p=model != MODELS[0])
+            return Speech(
+                data, lighter_p=model != MODELS[0], model=model, spoken_by=key
+            )
     if used_up:
         raise SpeechUnavailable(
             "Your Gemini key has reached its limit for speech. "

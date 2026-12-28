@@ -2898,6 +2898,24 @@ def _build_title_model_menu(user_id: int, *, admin_p: bool, codex_p: bool) -> Mo
 
 def _title_settings(user_id: int, *, codex_p: bool) -> dict:
     """USER_ID's title model, as keyword arguments of `title_util.generate_title`."""
+    gemini_provider = gemini_providers.normalize(
+        user_manager.get_gemini_provider(user_id)
+    )
+
+    def record(model: str, api_key: Optional[str]) -> None:
+        if title_util.is_codex_model(model):
+            key_usage.record_for_others(
+                payer_id=key_usage.CODEX_PAYER,
+                user_id=user_id,
+                backend=key_usage.CODEX,
+                model=model,
+            )
+            return
+        service = llm_util.get_service_from_model(model)
+        if service == gemini_providers.AI_STUDIO:
+            service = gemini_provider
+        _record_key_use(user_id, model=model, service=service, api_key=api_key)
+
     return dict(
         choice=user_manager.get_title_model(user_id),
         codex_p=codex_p,
@@ -2908,7 +2926,8 @@ def _title_settings(user_id: int, *, codex_p: bool) -> dict:
             ),
         },
         api_user_id=user_id,
-        gemini_provider=gemini_providers.normalize(user_manager.get_gemini_provider(user_id)),
+        gemini_provider=gemini_provider,
+        on_answer=record,
     )
 
 
@@ -14683,6 +14702,9 @@ async def _handle_tts_response(event, response_text: str):
             user_id=sender_id,
             gemini_provider=gemini_provider,
         )
+        _record_key_use(
+            sender_id, model=tts_model, service=gemini_provider, api_key=api_key
+        )
 
         try:
             # Send as voice message with proper attributes
@@ -15742,25 +15764,34 @@ def _record_usage(
         payer_id = credential.owner_id
     else:
         return
-    usage = generation.usage
-    tokens = (
-        key_usage.Tokens(
-            usage.input_tokens, usage.cached_input_tokens, usage.output_tokens
-        )
-        if usage is not None
-        else None
+    key_usage.record_for_others(
+        payer_id=payer_id,
+        user_id=user_id,
+        backend=service,
+        model=model,
+        usage=generation.usage,
     )
+
+
+def _record_key_use(user_id: int, *, model: str, service: str, api_key: str) -> None:
+    """Add an answered request on API_KEY to the usage ledger, if it is another's.
+
+    For requests that only keep the key they used, not its `Credential`.
+    """
     try:
-        key_usage.record(
-            payer_id=payer_id,
-            user_id=user_id,
-            backend=service,
-            model=model,
-            tokens=tokens,
+        credentials = key_sharing.chain(
+            user_id,
+            service,
+            codex_access=_roster_codex_access(user_id),
+            own_key=_stored_api_key,
         )
     except Exception as exc:
-        #: Bookkeeping must never cost the user their answer.
-        logger.warning(f"Could not record usage for {user_id}: {exc}")
+        logger.warning(f"Could not find whose key {user_id} used: {exc}")
+        return
+    payer_id = next((c.owner_id for c in credentials if c.api_key == api_key), None)
+    key_usage.record_for_others(
+        payer_id=payer_id, user_id=user_id, backend=service, model=model
+    )
 
 
 async def _antigravity_image_reply(event, prompt):
@@ -15888,6 +15919,13 @@ async def _lesson_speech_press(event, value: str) -> None:
             keys=_gemini_speech_keys(user_id),
             user_id=user_id,
         )
+        if speech.spoken_by is not None:
+            _record_key_use(
+                user_id,
+                model=speech.model,
+                service=speech.spoken_by.provider,
+                api_key=speech.spoken_by.api_key,
+            )
         #: The prefix keeps the voice message out of the model's history.
         caption = f"{BOT_META_INFO_PREFIX}{LESSON_SPEECH_LABELS[speed]}"
         if speech.lighter_p:

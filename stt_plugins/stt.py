@@ -12,7 +12,7 @@ from uniborg import callback_util
 from uniborg import bot_util
 from uniborg import prompts, stt_models
 from uniborg import antigravity, antigravity_telegram, stt_providers
-from uniborg import chatgpt_plan, codex_aliases, key_sharing, llm_chat_config
+from uniborg import chatgpt_plan, codex_aliases, key_sharing, key_usage, llm_chat_config
 from uniborg import openai_providers
 from uniborg import ffmpeg, request_limits
 from uniborg.storage import UserStorage
@@ -1245,6 +1245,13 @@ async def _run_gpt_job(
             )
     except stt_providers.GptTranscriptionError as exc:
         raise SttRequestError(str(exc)) from None
+    key_usage.record_for_others(
+        payer_id=transcript.payer_id,
+        user_id=user_id,
+        backend=transcript.backend,
+        model=transcript.model,
+        usage=transcript.usage,
+    )
     raw = transcript.raw
     text = format_transcription(
         raw, italics_marker=italics_marker, show_visuals=job.shows_visuals()

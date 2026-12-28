@@ -107,6 +107,14 @@ class GenerateTitleTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(title.title, OPENAI_CODEX_LUNA_RESERVE)
         self.assertEqual(self.calls, [(OPENAI_CODEX_LUNA_RESERVE, None)])
 
+    async def test_the_model_and_key_that_answered_are_reported_once(self):
+        self.failing[OPENAI_CODEX_LUNA_RESERVE] = RuntimeError("down")
+        answered = mock.Mock()
+
+        await self.generate(on_answer=answered)
+
+        answered.assert_called_once_with(GEMINI_FLASH_LITE_LATEST, "gemini-key")
+
     async def test_a_failed_reserve_falls_back_to_flash_lite(self):
         self.failing[OPENAI_CODEX_LUNA_RESERVE] = RuntimeError("down")
 

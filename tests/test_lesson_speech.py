@@ -129,6 +129,13 @@ def _speak(*, keys=(FREE, CLOUD), speed=Speed.SLOW, voice="Leda"):
     )
 
 
+def test_a_new_sound_names_the_key_that_made_it(gemini):
+    gemini.answers[(MODELS[0], "free-key")] = _Refused(429)
+    first, kept = _speak(), _speak()
+    assert (first.model, first.spoken_by) == (MODELS[0], CLOUD)
+    assert kept.spoken_by is None
+
+
 def test_a_sound_is_made_once_per_voice_and_speed(gemini):
     first = _speak()
     assert _speak() == first == Speech(b"sound 1")

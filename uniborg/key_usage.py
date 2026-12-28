@@ -12,11 +12,14 @@ prices (`PRICES`), not bills.
 
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from typing import Callable, Dict, List, Optional, Tuple
+import logging
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from sqlalchemy import Column, Float, Integer, String
 
 from uniborg import llm_db
+
+_log = logging.getLogger(__name__)
 
 #: The payer id of the shared Codex subscription.
 CODEX_PAYER = 0
@@ -142,6 +145,39 @@ def record(
         raise
     finally:
         session.close()
+
+
+def record_for_others(
+    *,
+    payer_id: Optional[int],
+    user_id: int,
+    backend: str,
+    model: str,
+    usage: Any = None,
+) -> None:
+    """Add an answered request to the ledger, if someone else than USER_ID pays.
+
+    PAYER_ID None means that nobody else does. USAGE is a
+    `codex_util.TokenUsage`, or None when the response reported no tokens.
+    Never raises: bookkeeping must not cost the user their answer.
+    """
+    if payer_id is None or payer_id == user_id:
+        return
+    tokens = (
+        Tokens(usage.input_tokens, usage.cached_input_tokens, usage.output_tokens)
+        if usage is not None
+        else None
+    )
+    try:
+        record(
+            payer_id=payer_id,
+            user_id=user_id,
+            backend=backend,
+            model=model,
+            tokens=tokens,
+        )
+    except Exception as exc:
+        _log.warning("Could not record usage for %s: %s", user_id, exc)
 
 
 @dataclass

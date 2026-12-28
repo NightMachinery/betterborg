@@ -161,6 +161,49 @@ class RecordUsageTests(unittest.TestCase):
             )
 
 
+class KeyUseTests(unittest.TestCase):
+    """Requests that keep the key they used, but not whose it is."""
+
+    def setUp(self):
+        self.owner, self.user = _user(), _user()
+        plugin.llm_db.set_api_key(user_id=self.owner, service="vertex", key="AQ.theirs")
+        key_sharing.share_key(
+            owner_id=self.owner, recipient_id=self.user, service="vertex"
+        )
+        key_sharing.set_source_enabled(
+            user_id=self.user,
+            service="vertex",
+            token=f"share:{self.owner}",
+            enabled=True,
+        )
+        patcher = patch.object(plugin, "_roster_codex_access", return_value=False)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def used(self):
+        return {key: t.requests for key, t in key_usage.of_user(self.user).items()}
+
+    def test_a_shared_key_is_recorded_and_ones_own_is_not(self):
+        plugin.llm_db.set_api_key(user_id=self.user, service="vertex", key="AQ.mine")
+        for key in ("AQ.theirs", "AQ.mine", "AQ.unknown"):
+            plugin._record_key_use(
+                self.user, model="gemini-tts", service="vertex", api_key=key
+            )
+        self.assertEqual(self.used(), {(self.owner, "vertex"): 1})
+
+    def test_titles_are_recorded_with_who_pays(self):
+        with patch.object(
+            plugin.user_manager, "get_gemini_provider", return_value="vertex"
+        ), patch.object(plugin.user_manager, "get_title_model", return_value="auto"):
+            record = plugin._title_settings(self.user, codex_p=True)["on_answer"]
+        record("gemini/gemini-flash-lite-latest", "AQ.theirs")
+        record("openai-codex/gpt-luna-latest", None)
+        self.assertEqual(
+            self.used(),
+            {(self.owner, "vertex"): 1, (key_usage.CODEX_PAYER, "codex"): 1},
+        )
+
+
 class PanelTests(unittest.TestCase):
     def test_sharers_and_admins_see_usage(self):
         owner, user = _user(), _user()

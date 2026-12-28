@@ -35,6 +35,7 @@ CODEX_PAUSE_WITHOUT_RESET = timedelta(hours=1)
 
 
 SchemaT = TypeVar("SchemaT", bound=BaseModel)
+OnAnswer = Callable[[str, Optional[str]], None]
 
 
 def file_title_prompt(text: str) -> str:
@@ -169,6 +170,7 @@ async def generate_title(
     complete: Optional[Callable[..., Awaitable[BaseModel]]] = None,
     codex_pause: Optional[CodexTitlePause] = None,
     gemini_provider: str = gemini_providers.AI_STUDIO,
+    on_answer: Optional[OnAnswer] = None,
 ) -> SchemaT:
     """A title from the model `choice` means, or else from Flash Lite.
 
@@ -176,6 +178,7 @@ async def generate_title(
     On Vertex AI (`gemini_provider`), a Gemini model it does not serve is
     replaced by `gemini_providers.VERTEX_TITLE_MODEL`, and the rest are sent
     under their Vertex ids.
+    `on_answer` gets the model that answered and the key it used (None: Codex).
     Raises `TitleUnavailableError` when no candidate produced a title.
     """
     complete = complete or complete_structured
@@ -218,7 +221,7 @@ async def generate_title(
                 failures.append(f"{candidate}: no API key")
                 continue
         try:
-            return await asyncio.wait_for(
+            title = await asyncio.wait_for(
                 complete(
                     prompt,
                     schema,
@@ -235,6 +238,10 @@ async def generate_title(
             failures.append(f"{candidate}: {e}")
         except Exception as e:
             failures.append(f"{candidate}: {type(e).__name__}: {e}")
+        else:
+            if on_answer is not None:
+                on_answer(candidate, api_key)
+            return title
     raise TitleUnavailableError("; ".join(failures))
 
 
@@ -245,6 +252,7 @@ def file_title_generator(
     api_keys: Optional[dict] = None,
     api_user_id: Optional[int] = None,
     gemini_provider: str = gemini_providers.AI_STUDIO,
+    on_answer: Optional[OnAnswer] = None,
 ) -> Callable[[str], Awaitable[util.FilenameGeneration]]:
     """A `title_generator` for `util.edit_message` and `send_as_file_with_filename`."""
 
@@ -257,6 +265,7 @@ def file_title_generator(
             api_keys=api_keys,
             api_user_id=api_user_id,
             gemini_provider=gemini_provider,
+            on_answer=on_answer,
         )
 
     return generate
