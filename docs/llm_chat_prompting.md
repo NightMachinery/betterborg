@@ -101,6 +101,12 @@ that account that notes are kept and where.
   chat and message of the learner, so a second answer to one message counts once. In
   guest mode it is `guest-` and the id of the stored answer, since a guest chat is known
   by the account ids of the people in it.
+- **A mistake** has what the learner said and the correction, each understandable without
+  the lesson, and the `item` to practise: a word in dictionary form, or a point of
+  grammar by a general name, such as `mit + Dativ`, so that the next mistake of the same
+  sort gets the same name. `kind` is `vocab`, `phrase` or `grammar`, and `gloss` is the
+  meaning or the rule. A mistake without an item is dropped. No field is longer than 60
+  characters, where the game cuts.
 - **Request:** after the answer is delivered, one background request to the cheapest
   model of the account (what Auto means for titles) reads the learner's own text and
   the answer, with `prompts/magic/lesson-notes.md`. If it fails, nothing is noted, and

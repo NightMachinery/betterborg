@@ -25,9 +25,8 @@ logger = logging.getLogger(__name__)
 
 WORDS_MAX = 8
 MISTAKES_MAX = 5
-WORD_CHARS_MAX = 60
-GLOSS_CHARS_MAX = 80
-TEXT_CHARS_MAX = 120
+#: The game cuts every field here.
+FIELD_CHARS_MAX = 60
 
 Category = Literal[
     "gender",
@@ -58,8 +57,10 @@ class Mistake(BaseModel):
     category: Category
     said: str
     corrected: str
-    why: str
-    item: Optional[str] = None
+    #: What to practise: a word, or a point of grammar by its general name.
+    item: str
+    kind: Literal["vocab", "phrase", "grammar"]
+    gloss: str
 
 
 class Notes(BaseModel):
@@ -157,13 +158,14 @@ def _slip_p(said: str, corrected: str) -> bool:
 def record(notes: Notes, *, note_id: str, question: Question) -> Optional[dict]:
     """The line for NOTES within the limits, or None when nothing is left.
 
-    A mistake counts only if the learner made it (`Question.wrote_p`).
+    A mistake counts only if the learner made it (`Question.wrote_p`) and it
+    names what to practise.
     """
     words, seen = [], set()
     for word in notes.words:
-        text, gloss = _clean(word.text), _clip(word.gloss, GLOSS_CHARS_MAX)
+        text, gloss = _clean(word.text), _clip(word.gloss, FIELD_CHARS_MAX)
         #: Half a word is worse than none.
-        if not text or not gloss or len(text) > WORD_CHARS_MAX or _bare(text) in seen:
+        if not text or not gloss or len(text) > FIELD_CHARS_MAX or _bare(text) in seen:
             continue
         seen.add(_bare(text))
         words.append(dict(kind=word.kind, text=text, gloss=gloss))
@@ -175,27 +177,29 @@ def record(notes: Notes, *, note_id: str, question: Question) -> Optional[dict]:
     asked_for = {_bare(word["text"]) for word in words if word.get("asked") == "word"}
     mistakes = []
     for mistake in notes.mistakes:
-        said = _clip(mistake.said, TEXT_CHARS_MAX)
-        corrected = _clip(mistake.corrected, TEXT_CHARS_MAX)
+        said = _clip(mistake.said, FIELD_CHARS_MAX)
+        corrected = _clip(mistake.corrected, FIELD_CHARS_MAX)
         if not said or not corrected or _bare(said) == _bare(corrected):
             continue
         if not question.wrote_p(mistake.said):
             continue
         if mistake.category == "spelling" and _slip_p(said, corrected):
             continue
-        item = _clean(mistake.item)
-        if mistake.category == "word choice" and item and _bare(item) in asked_for:
+        item, gloss = _clean(mistake.item), _clip(mistake.gloss, FIELD_CHARS_MAX)
+        if not item or not gloss or len(item) > FIELD_CHARS_MAX:
+            continue
+        if mistake.category == "word choice" and _bare(item) in asked_for:
             continue
         mistakes.append(
             dict(
                 category=mistake.category,
                 said=said,
                 corrected=corrected,
-                why=_clip(mistake.why, TEXT_CHARS_MAX),
+                item=item,
+                kind=mistake.kind,
+                gloss=gloss,
             )
         )
-        if item and len(item) <= WORD_CHARS_MAX:
-            mistakes[-1]["item"] = item
 
     if not (words or mistakes):
         return None

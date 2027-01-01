@@ -32,7 +32,9 @@ NOTES = Notes(
             category="gender",
             said="der Treppe",
             corrected="die Treppe",
-            why="Treppe is feminine",
+            item="die Treppe",
+            kind="vocab",
+            gloss="stairs",
         )
     ],
 )

@@ -18,14 +18,19 @@ GENDER = Mistake(
     category="gender",
     said="der Treppe",
     corrected="die Treppe",
-    why="Treppe is feminine",
     item="die Treppe",
+    kind="vocab",
+    gloss="stairs",
 )
 
 
 LEARNER = 7
 #: What a learner wrote who made the mistakes of these tests themselves.
 OWN = Question(text="Ich sehe der Treppe. Was heißt Treppe?")
+
+
+def _mistake(**fields):
+    return GENDER.model_copy(update=fields)
 
 
 def _config(user=None):
@@ -76,8 +81,9 @@ def test_a_note_is_one_private_line_in_the_games_format(tmp_path):
                 "category": "gender",
                 "said": "der Treppe",
                 "corrected": "die Treppe",
-                "why": "Treppe is feminine",
                 "item": "die Treppe",
+                "kind": "vocab",
+                "gloss": "stairs",
             }
         ],
     }
@@ -104,14 +110,14 @@ def test_the_limits_of_a_line():
     ]
     words.insert(1, Word(kind="phrase", text="x" * 61, gloss="too long"))
     words.insert(1, Word(kind="vocab", text="**die Treppe**", gloss="again"))
-    mistakes = [GENDER.model_copy(update={"why": "w" * 300})] * 9
+    mistakes = [GENDER.model_copy(update={"gloss": "g" * 300})] * 9
     line = _record(*mistakes, words=words)
 
     assert len(line["words"]) == 8 and len(line["mistakes"]) == 5
     assert [word["text"] for word in line["words"][:2]] == ["die Treppe", "das Wort 0"]
     assert "asked" not in line["words"][1]
-    assert len(line["words"][1]["gloss"]) == 80
-    assert len(line["mistakes"][0]["why"]) == 120
+    assert len(line["words"][1]["gloss"]) == 60
+    assert len(line["mistakes"][0]["gloss"]) == 60
 
 
 def test_capitals_and_punctuation_are_no_mistakes():
@@ -131,14 +137,12 @@ def test_capitals_and_punctuation_are_no_mistakes():
     ],
 )
 def test_slips_of_the_fingers_are_no_spelling_mistakes(said, corrected, noted):
-    mistake = Mistake(category="spelling", said=said, corrected=corrected, why="rule")
+    mistake = _mistake(category="spelling", said=said, corrected=corrected)
     assert bool(_record(mistake)) == noted
 
 
 def test_a_plural_that_only_adds_an_umlaut_stays_a_mistake():
-    mistake = Mistake(
-        category="plural", said="zwei Apfel", corrected="zwei Äpfel", why="rule"
-    )
+    mistake = _mistake(category="plural", said="zwei Apfel", corrected="zwei Äpfel")
     assert _record(mistake)
 
 
@@ -148,8 +152,9 @@ def test_a_word_in_another_language_is_asked_for_and_no_mistake():
         category="word choice",
         said="laundry",
         corrected="Wäsche",
-        why="The German word is Wäsche",
         item="die Wäsche",
+        kind="vocab",
+        gloss="laundry",
     )
     line = _record(mistake, GENDER, words=[word])
     assert [entry["said"] for entry in line["mistakes"]] == ["der Treppe"]
@@ -202,10 +207,25 @@ def test_a_mistake_counts_only_in_the_learners_own_words(question, noted):
     assert line["words"]
 
 
+@pytest.mark.parametrize(
+    "fields, noted",
+    [
+        (dict(item="mit + Dativ", kind="grammar", gloss="mit takes the dative"), True),
+        (dict(item=" "), False),
+        (dict(item="x" * 61), False),
+        (dict(gloss=""), False),
+    ],
+)
+def test_a_mistake_names_what_to_practise(fields, noted):
+    line = _record(_mistake(**fields))
+    assert bool(line) == noted
+    if noted:
+        (mistake,) = line["mistakes"]
+        assert {name: mistake[name] for name in fields} == fields
+
+
 def test_an_umlaut_the_model_adds_keeps_the_mistake():
-    mistake = Mistake(
-        category="case", said="für der Bär", corrected="für den Bären", why="rule"
-    )
+    mistake = _mistake(category="case", said="für der Bär", corrected="für den Bären")
     assert _record(mistake, question=Question(text="fuer der bar"))
 
 
