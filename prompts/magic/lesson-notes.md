@@ -7,7 +7,7 @@ Below are one message of a {language} learner and their teacher's answer. Note w
 - `gloss`: the short English meaning that applied here, at most 80 characters.
 - `asked`: look at what the learner's question names. It names the {language} word and wants to know what that means: `meaning`. It names the meaning in another language and wants the {language} word, also one they have forgotten ("what was the word for ... again?"): `word`. It names neither, such as a request for some new words: null. Only the text in `<message>` is the learner's: the exercise or question at the end of the answer is the teacher's and changes nothing here.
 
-**mistakes**: only what the teacher corrected in the learner's own {language}, one entry per mistake. At most 5.
+**mistakes**: only what the teacher corrected in the learner's own {language}, one entry per mistake. At most 5. If `<message>` says that it is about somebody else's message, corrections of that message are not the learner's mistakes: leave them out. What the learner asked about it still counts for **words**.
 
 - `category`: the closest one. `spelling` is only for a wrong idea of how a word is written, such as "ei" for "ie". `gender` is a wrong article or ending because the noun's gender was wrong; `case` is the right gender in the wrong case.
 - `said` and `corrected`: only the few words that matter, at most 120 characters each.

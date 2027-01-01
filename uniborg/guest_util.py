@@ -861,7 +861,7 @@ async def answer_note(
 GuestHandler = Callable[[GuestQuery], Awaitable[None]]
 
 
-def _relayed(message) -> bool:
+def relayed(message) -> bool:
     """Whether someone or something other than the sender wrote `message`.
 
     A Business bot connected to an account sends in that account's name, with
@@ -913,7 +913,7 @@ def register_guest_handler(
             return
 
         trigger = query.trigger
-        if not allow_forwarded and _relayed(trigger):
+        if not allow_forwarded and relayed(trigger):
             log.info("Ignoring guest query %s: forwarded trigger", query.query_id)
             return
         age = query.received_at - trigger.date.timestamp()

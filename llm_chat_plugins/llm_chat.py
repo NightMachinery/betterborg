@@ -8319,7 +8319,7 @@ async def status_handler(event):
         effective_voice_display = f"`{prefs.tts_global_voice}` (global default)"
 
     lesson_notes_line = ""
-    if lesson_notes.wanted_p(user_id):
+    if lesson_notes.writer_for(user_id) is not None:
         lesson_notes_line = (
             "• **Lesson Notes:** `On`: words you ask about and mistakes you make "
             f"in `.de` lessons are kept on the bot's server in "
@@ -15722,25 +15722,82 @@ async def _deliver_lesson(event, response, text: str) -> bool:
     return True
 
 
-def _lesson_question(event) -> str:
-    """What the learner wrote in EVENT, without `.de`, for the lesson notes."""
-    text = _without_prefixes(event.text or "")
-    for pattern in LESSON_PATTERNS:
-        text = pattern.sub("", text, count=1)
-    if getattr(event, "voice", None) or getattr(event, "audio", None):
-        text += "\n(A voice message: the answer begins with what the teacher heard.)"
-    elif getattr(event, "file", None):
-        text += "\n(With a file or picture, which only the teacher saw.)"
-    return text.strip() or "(Nothing: the learner lets the teacher begin.)"
+def _learners_own_p(message, *, user_id: int) -> bool:
+    """Whether USER_ID wrote or said MESSAGE themselves.
+
+    A guest message counts only by its `from_id`: for one without it, Telethon's
+    `sender_id` names the chat's peer, who can be either person.
+    """
+    if guest_util.relayed(message):
+        return False
+    if guest_util.is_guest_message(message):
+        return guest_util.caller_id_of(message) == user_id
+    return message.sender_id == user_id
+
+
+async def _lesson_messages(event) -> list:
+    """The message EVENT's question replies to, if any, and the question itself.
+
+    A reply target that cannot be loaded is None.
+    """
+    if guest_util.is_guest_event(event):
+        return event.query.messages
+
+    async def fetch_message(message_id):
+        return await event.client.get_messages(event.chat_id, ids=message_id)
+
+    try:
+        target = await resolve_reply_target(event.message, fetch_message=fetch_message)
+        if target is None:
+            return [event.message]
+        return [target.message or await fetch_message(target.msg_id), event.message]
+    except Exception as e:
+        logger.warning("Could not load what a lesson is about: %s", type(e).__name__)
+        return [None, event.message]
+
+
+async def _lesson_question(event) -> lesson_notes.Question:
+    """What the learner wrote or said in EVENT, without `.de`, for the lesson notes.
+
+    What they reply to counts as theirs only if they wrote it. The text of
+    anybody else is left out.
+    """
+    texts = []
+    spoken_p = file_p = others_p = False
+    for message in await _lesson_messages(event):
+        if message is None:
+            others_p = True
+            continue
+        if await _get_message_role(message) == "assistant":
+            #: The teacher's own, which the learner answers.
+            continue
+        if not _learners_own_p(message, user_id=event.sender_id):
+            others_p = True
+            continue
+        text = _without_prefixes(await _history_message_text(message) or "")
+        for pattern in LESSON_PATTERNS:
+            text = pattern.sub("", text, count=1)
+        texts.append(text.strip())
+        if getattr(message, "voice", None) or getattr(message, "audio", None):
+            spoken_p = True
+        elif getattr(message, "file", None):
+            file_p = True
+    return lesson_notes.Question(
+        text="\n".join(filter(None, texts)),
+        spoken_p=spoken_p,
+        file_p=file_p,
+        others_p=others_p,
+    )
 
 
 _lesson_note_tasks = set()
 
 
-def _schedule_lesson_notes(event, *, answer: str, codex_p: bool) -> None:
+def _schedule_lesson_notes(event, *, note_id: str, answer: str, codex_p: bool) -> None:
     """Note this lesson's words and mistakes in the background, for the one
-    account `lesson_notes.wanted_p` allows. The answer is already delivered."""
-    if not lesson_notes.wanted_p(event.sender_id):
+    account that has a `lesson_notes.Writer`. The answer is already delivered."""
+    writer = lesson_notes.writer_for(event.sender_id)
+    if writer is None:
         return
     if not answer.strip() or answer.startswith(BOT_META_INFO_PREFIX):
         return
@@ -15751,17 +15808,17 @@ def _schedule_lesson_notes(event, *, answer: str, codex_p: bool) -> None:
     async def generate(prompt: str) -> lesson_notes.Notes:
         return await title_util.generate_title(prompt, lesson_notes.Notes, **settings)
 
-    task = asyncio.create_task(
-        lesson_notes.note(
-            #: The learner's message, so that a second answer to it counts once.
-            note_id=f"{event.chat_id}-{event.id}",
+    async def note() -> None:
+        await writer.note(
+            note_id=note_id,
             language=LESSON_NOTES_LANGUAGE,
             language_code=LESSON_NOTES_LANGUAGE_CODE,
-            message=_lesson_question(event),
+            question=await _lesson_question(event),
             answer=answer,
             generate=generate,
         )
-    )
+
+    task = asyncio.create_task(note())
     _lesson_note_tasks.add(task)
     task.add_done_callback(_lesson_note_tasks.discard)
 
@@ -16157,7 +16214,11 @@ async def _chat_handler(
 
         if lesson_p:
             _schedule_lesson_notes(
-                event, answer=response_text, codex_p=user_has_codex_access
+                event,
+                #: The learner's message, so that a second answer to it counts once.
+                note_id=f"{event.chat_id}-{event.id}",
+                answer=response_text,
+                codex_p=user_has_codex_access,
             )
 
         if not agy_p:
@@ -16810,6 +16871,14 @@ async def _run_guest_answer(
                 "seen": _guest_seen(query, messages=messages),
             },
         )
+        if lesson_p and not plan.media_lookup_p:
+            _schedule_lesson_notes(
+                event,
+                #: Not the chat: its id holds the account ids of both people.
+                note_id=f"guest-{record_id}",
+                answer=generation.text,
+                codex_p=plan.codex_access,
+            )
         #: Lengths only: the references are other people's messages.
         logger.info(
             "Guest answer for %s with %s: %d turns in, %d characters out",

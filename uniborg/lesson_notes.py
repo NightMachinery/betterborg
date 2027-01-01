@@ -2,17 +2,20 @@
 
 One line of JSON per answer that has something to note
 (docs/llm_chat_prompting.md, "Lesson notes"). Off unless the server's config
-names the one account whose lessons are noted: `wanted_p`.
+names the one account whose lessons are noted. Asking a model for the notes and
+writing them both take a `Writer`, and `writer_for` gives one for that account only.
 """
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 import json
 import logging
 import os
 from pathlib import Path
 import re
 from typing import Awaitable, Callable, List, Literal, Optional
+import unicodedata
 
 from pydantic import BaseModel, Field
 
@@ -64,14 +67,45 @@ class Notes(BaseModel):
     mistakes: List[Mistake] = Field(default_factory=list)
 
 
-def wanted_p(
-    user_id: Optional[int],
-    *,
-    config: Optional[llm_chat_config.LLMChatConfig] = None,
-) -> bool:
-    """Whether USER_ID's lessons are noted: only the account the config names."""
-    config = config or llm_chat_config.load_config()
-    return user_id is not None and user_id == config.lesson_notes_user
+@dataclass(frozen=True)
+class Question:
+    """What an answer was given to, as far as the learner made it themselves."""
+
+    #: Their own words, never those of a message they only ask about.
+    text: str = ""
+    #: They spoke: their words are only in the answer, which begins with them.
+    spoken_p: bool = False
+    #: It came with a file or picture of theirs.
+    file_p: bool = False
+    #: They ask about a message that is not known to be theirs.
+    others_p: bool = False
+
+    def described(self) -> str:
+        """The learner's side for the note request."""
+        parts = [self.text] if self.text else []
+        if self.spoken_p:
+            parts.append(
+                "(A voice message: the answer begins with what the teacher heard.)"
+            )
+        if self.file_p:
+            parts.append("(With a file or picture, which only the teacher saw.)")
+        if self.others_p:
+            parts.append(
+                "(About a message that SOMEBODY ELSE wrote, which is left out here. "
+                "Its mistakes are not the learner's.)"
+            )
+        return "\n".join(parts) or "(Nothing: the learner lets the teacher begin.)"
+
+    def wrote_p(self, said: str) -> bool:
+        """Whether SAID can be the learner's: its words are in their own text.
+
+        Their speech is not in any text, so it passes, but not when the answer
+        is also about somebody else's message.
+        """
+        if self.spoken_p and not self.others_p:
+            return True
+        words = set(_plain(_clean(said)).split())
+        return bool(words) and words <= set(_plain(_clean(self.text)).split())
 
 
 def directory() -> Path:
@@ -95,7 +129,16 @@ def _clip(text: Optional[str], limit: int) -> str:
 
 def _bare(text: str) -> str:
     """TEXT without what is never a mistake: capitals and punctuation."""
+    text = unicodedata.normalize("NFC", text)
     return " ".join(re.sub(r"[^\w\s]", " ", text).casefold().split())
+
+
+def _plain(text: str) -> str:
+    """`_bare` TEXT with its umlauts as the letters a keyboard without them has."""
+    text = _bare(text).replace("ß", "ss")
+    for umlaut, letter in ("äa", "öo", "üu"):
+        text = text.replace(umlaut, letter).replace(f"{letter}e", letter)
+    return text
 
 
 def _slip_p(said: str, corrected: str) -> bool:
@@ -103,14 +146,7 @@ def _slip_p(said: str, corrected: str) -> bool:
 
     Keyboards and fast fingers do that. "ei" for "ie" is a real mistake.
     """
-
-    def plain(text):
-        text = _bare(text).replace("ß", "ss")
-        for umlaut, letter in ("äa", "öo", "üu"):
-            text = text.replace(umlaut, letter).replace(f"{letter}e", letter)
-        return text
-
-    said, corrected = plain(said), plain(corrected)
+    said, corrected = _plain(said), _plain(corrected)
     if said == corrected:
         return True
     return sorted(said) == sorted(corrected) and (
@@ -118,8 +154,11 @@ def _slip_p(said: str, corrected: str) -> bool:
     )
 
 
-def record(notes: Notes, *, note_id: str) -> Optional[dict]:
-    """The line for NOTES within the limits, or None when nothing is left."""
+def record(notes: Notes, *, note_id: str, question: Question) -> Optional[dict]:
+    """The line for NOTES within the limits, or None when nothing is left.
+
+    A mistake counts only if the learner made it (`Question.wrote_p`).
+    """
     words, seen = [], set()
     for word in notes.words:
         text, gloss = _clean(word.text), _clip(word.gloss, GLOSS_CHARS_MAX)
@@ -139,6 +178,8 @@ def record(notes: Notes, *, note_id: str) -> Optional[dict]:
         said = _clip(mistake.said, TEXT_CHARS_MAX)
         corrected = _clip(mistake.corrected, TEXT_CHARS_MAX)
         if not said or not corrected or _bare(said) == _bare(corrected):
+            continue
+        if not question.wrote_p(mistake.said):
             continue
         if mistake.category == "spelling" and _slip_p(said, corrected):
             continue
@@ -161,49 +202,80 @@ def record(notes: Notes, *, note_id: str) -> Optional[dict]:
     return dict(id=note_id, words=words[:WORDS_MAX], mistakes=mistakes[:MISTAKES_MAX])
 
 
-def append(line: dict, *, language_code: str, folder: Optional[Path] = None) -> None:
-    """Add LINE to the language's file in one write; only this user may read it."""
-    target = path(language_code, folder=folder)
-    target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    target.parent.chmod(0o700)
-    data = (json.dumps(line, ensure_ascii=False) + "\n").encode("utf-8")
-    fd = os.open(target, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
-    try:
-        os.write(fd, data)
-    finally:
-        os.close(fd)
-
-
-def prompt(*, language: str, message: str, answer: str) -> str:
+def prompt(*, language: str, question: Question, answer: str) -> str:
     text = prompts.read("magic/lesson-notes").replace("{language}", language)
     #: Both at once, so that a message holding "{answer}" stays as it is.
-    parts = {"{message}": message, "{answer}": answer}
+    parts = {"{message}": question.described(), "{answer}": answer}
     return re.sub(r"\{message\}|\{answer\}", lambda match: parts[match.group()], text)
 
 
-async def note(
-    *,
-    note_id: str,
-    language: str,
-    language_code: str,
-    message: str,
-    answer: str,
-    generate: Callable[[str], Awaitable[Notes]],
-    folder: Optional[Path] = None,
-) -> Optional[dict]:
-    """Note what MESSAGE and its ANSWER brought up; the line, if there was one.
+class Writer:
+    """Notes the lessons of the one account that the config names.
 
-    Runs in the background after the answer, so a failure is only logged. The
-    log gets no text of the lesson.
+    It cannot be made for any other account. `writer_for` is how to get one.
     """
+
+    def __init__(
+        self,
+        user_id: Optional[int],
+        *,
+        config: Optional[llm_chat_config.LLMChatConfig] = None,
+        folder: Optional[Path] = None,
+    ):
+        config = config or llm_chat_config.load_config()
+        if user_id is None or user_id != config.lesson_notes_user:
+            raise PermissionError("Lessons are noted only for the configured account")
+        self._folder = folder
+
+    def _append(self, line: dict, *, language_code: str) -> None:
+        """Add LINE to the language's file in one write; only this user may read it."""
+        target = path(language_code, folder=self._folder)
+        target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        target.parent.chmod(0o700)
+        data = (json.dumps(line, ensure_ascii=False) + "\n").encode("utf-8")
+        fd = os.open(target, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+        try:
+            os.write(fd, data)
+        finally:
+            os.close(fd)
+
+    async def note(
+        self,
+        *,
+        note_id: str,
+        language: str,
+        language_code: str,
+        question: Question,
+        answer: str,
+        generate: Callable[[str], Awaitable[Notes]],
+    ) -> Optional[dict]:
+        """Note what QUESTION and its ANSWER brought up; the line, if there was one.
+
+        Runs in the background after the answer, so a failure is only logged. The
+        log gets no text of the lesson.
+        """
+        try:
+            notes = await generate(
+                prompt(language=language, question=question, answer=answer)
+            )
+            line = record(notes, note_id=note_id, question=question)
+            if line is not None:
+                self._append(line, language_code=language_code)
+            return line
+        except Exception as e:
+            logger.warning("Could not note a lesson: %s", type(e).__name__)
+            return None
+
+
+def writer_for(
+    user_id: Optional[int],
+    *,
+    config: Optional[llm_chat_config.LLMChatConfig] = None,
+    folder: Optional[Path] = None,
+) -> Optional[Writer]:
+    """The writer of USER_ID's lesson notes; None for everybody but the
+    account the config names."""
     try:
-        notes = await generate(
-            prompt(language=language, message=message, answer=answer)
-        )
-        line = record(notes, note_id=note_id)
-        if line is not None:
-            append(line, language_code=language_code, folder=folder)
-        return line
-    except Exception as e:
-        logger.warning("Could not note a lesson: %s", type(e).__name__)
+        return Writer(user_id, config=config, folder=folder)
+    except PermissionError:
         return None

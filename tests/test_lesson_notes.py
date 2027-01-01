@@ -1,14 +1,17 @@
 import asyncio
+import datetime
 import json
 import stat
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from telethon import types
+from telethon._updates import EntityCache
 
 from test_llm_chat_guest import plugin
 from uniborg import lesson_notes, llm_chat_config
-from uniborg.lesson_notes import Mistake, Notes, Word
+from uniborg.lesson_notes import Mistake, Notes, Question, Word
 
 STAIRS = Word(kind="vocab", text="die Treppe", gloss="stairs", asked="meaning")
 GENDER = Mistake(
@@ -20,6 +23,11 @@ GENDER = Mistake(
 )
 
 
+LEARNER = 7
+#: What a learner wrote who made the mistakes of these tests themselves.
+OWN = Question(text="Ich sehe der Treppe. Was heißt Treppe?")
+
+
 def _config(user=None):
     return llm_chat_config.LLMChatConfig((), (), lesson_notes_user=user)
 
@@ -29,12 +37,21 @@ def _note(tmp_path, generate, **kwargs):
         note_id="12345-678",
         language="German",
         language_code="de",
-        message="Was heißt Treppe?",
+        question=OWN,
         answer="*Treppe* means stairs.",
         generate=generate,
-        folder=tmp_path / "notes",
     )
-    return asyncio.run(lesson_notes.note(**(fields | kwargs)))
+    writer = lesson_notes.writer_for(
+        LEARNER, config=_config(LEARNER), folder=tmp_path / "notes"
+    )
+    return asyncio.run(writer.note(**(fields | kwargs)))
+
+
+def _record(*mistakes, words=(), question=None):
+    """The line for MISTAKES, which the learner wrote unless QUESTION says more."""
+    question = question or Question(text=" ".join(m.said for m in mistakes))
+    notes = Notes(words=list(words), mistakes=list(mistakes))
+    return lesson_notes.record(notes, note_id="1-2", question=question)
 
 
 def test_a_note_is_one_private_line_in_the_games_format(tmp_path):
@@ -88,7 +105,7 @@ def test_the_limits_of_a_line():
     words.insert(1, Word(kind="phrase", text="x" * 61, gloss="too long"))
     words.insert(1, Word(kind="vocab", text="**die Treppe**", gloss="again"))
     mistakes = [GENDER.model_copy(update={"why": "w" * 300})] * 9
-    line = lesson_notes.record(Notes(words=words, mistakes=mistakes), note_id="1-2")
+    line = _record(*mistakes, words=words)
 
     assert len(line["words"]) == 8 and len(line["mistakes"]) == 5
     assert [word["text"] for word in line["words"][:2]] == ["die Treppe", "das Wort 0"]
@@ -99,7 +116,7 @@ def test_the_limits_of_a_line():
 
 def test_capitals_and_punctuation_are_no_mistakes():
     slip = GENDER.model_copy(update={"said": "die treppe", "corrected": "Die Treppe."})
-    assert lesson_notes.record(Notes(mistakes=[slip]), note_id="1-2") is None
+    assert _record(slip) is None
 
 
 @pytest.mark.parametrize(
@@ -115,15 +132,14 @@ def test_capitals_and_punctuation_are_no_mistakes():
 )
 def test_slips_of_the_fingers_are_no_spelling_mistakes(said, corrected, noted):
     mistake = Mistake(category="spelling", said=said, corrected=corrected, why="rule")
-    line = lesson_notes.record(Notes(mistakes=[mistake]), note_id="1-2")
-    assert bool(line) == noted
+    assert bool(_record(mistake)) == noted
 
 
 def test_a_plural_that_only_adds_an_umlaut_stays_a_mistake():
     mistake = Mistake(
         category="plural", said="zwei Apfel", corrected="zwei Äpfel", why="rule"
     )
-    assert lesson_notes.record(Notes(mistakes=[mistake]), note_id="1-2")
+    assert _record(mistake)
 
 
 def test_a_word_in_another_language_is_asked_for_and_no_mistake():
@@ -135,14 +151,14 @@ def test_a_word_in_another_language_is_asked_for_and_no_mistake():
         why="The German word is Wäsche",
         item="die Wäsche",
     )
-    line = lesson_notes.record(
-        Notes(words=[word], mistakes=[mistake, GENDER]), note_id="1-2"
-    )
+    line = _record(mistake, GENDER, words=[word])
     assert [entry["said"] for entry in line["mistakes"]] == ["der Treppe"]
 
 
 def test_the_prompt_holds_both_texts_as_they_are():
-    text = lesson_notes.prompt(language="German", message="a {answer}", answer="b\\1")
+    text = lesson_notes.prompt(
+        language="German", question=Question(text="a {answer}"), answer="b\\1"
+    )
     assert "<message>\na {answer}\n</message>" in text
     assert "<answer>\nb\\1\n</answer>" in text
     assert "{language}" not in text
@@ -154,12 +170,43 @@ def test_a_file_name_is_a_language_code(code):
         lesson_notes.path(code)
 
 
-def test_only_the_configured_account_is_noted():
-    assert not lesson_notes.wanted_p(7, config=_config())
-    assert not lesson_notes.wanted_p(None, config=_config())
-    assert not lesson_notes.wanted_p(8, config=_config(7))
-    assert lesson_notes.wanted_p(7, config=_config(7))
+def test_only_the_configured_account_gets_a_writer():
+    assert lesson_notes.writer_for(7, config=_config()) is None
+    assert lesson_notes.writer_for(None, config=_config()) is None
+    assert lesson_notes.writer_for(8, config=_config(7)) is None
+    assert lesson_notes.writer_for(7, config=_config(7)) is not None
     assert llm_chat_config.DENY_ALL_CONFIG.lesson_notes_user is None
+
+
+def test_no_writer_can_be_made_for_another_account():
+    for user_id in (8, None):
+        with pytest.raises(PermissionError):
+            lesson_notes.Writer(user_id, config=_config(7))
+
+
+@pytest.mark.parametrize(
+    "question, noted",
+    [
+        (Question(text="Ich sehe der Treppe"), True),
+        (Question(text="Ich sehe **der** Treppe!"), True),
+        (Question(text="Was heißt Treppe?", others_p=True), False),
+        (Question(), False),
+        (Question(spoken_p=True), True),
+        (Question(spoken_p=True, others_p=True), False),
+        (Question(file_p=True), False),
+    ],
+)
+def test_a_mistake_counts_only_in_the_learners_own_words(question, noted):
+    line = _record(GENDER, words=[STAIRS], question=question)
+    assert bool(line["mistakes"]) == noted
+    assert line["words"]
+
+
+def test_an_umlaut_the_model_adds_keeps_the_mistake():
+    mistake = Mistake(
+        category="case", said="für der Bär", corrected="für den Bären", why="rule"
+    )
+    assert _record(mistake, question=Question(text="fuer der bar"))
 
 
 @pytest.mark.parametrize("value", ['"7"', "[7]", "true"])
@@ -179,22 +226,71 @@ def test_the_setting_is_read():
     assert llm_chat_config.parse_config(text).lesson_notes_user == 123456789
 
 
-def _event(text, **fields):
+def _message(text="", *, sender=LEARNER, id=9, **fields):
+    """A message in the learner's private chat with the bot."""
+    message = types.Message(
+        id=id,
+        peer_id=types.PeerUser(LEARNER),
+        from_id=types.PeerUser(sender),
+        date=datetime.datetime.now(datetime.timezone.utc),
+        message=text,
+        **fields,
+    )
+    client = SimpleNamespace(
+        _self_id=1, _mb_entity_cache=EntityCache(), parse_mode=None
+    )
+    message._finish_init(client, {}, None)
+    return message
+
+
+def _event(text="", *, reply_to=None, **fields):
+    """A question in the private chat, in reply to the message REPLY_TO."""
+    if reply_to is not None:
+        fields["reply_to"] = types.MessageReplyHeader(reply_to_msg_id=5)
+    message = _message(text, **fields)
+    client = SimpleNamespace(get_messages=AsyncMock(return_value=reply_to))
     return SimpleNamespace(
-        **(dict(text=text, sender_id=7, chat_id=70, id=9, voice=None) | fields)
+        text=text, sender_id=LEARNER, chat_id=70, id=9, message=message, client=client
     )
 
 
-async def _schedule(event, *, answer="Eine Antwort.", user=7):
+def _document(*attributes):
+    return types.MessageMediaDocument(
+        document=types.Document(
+            id=1,
+            access_hash=1,
+            file_reference=b"",
+            date=None,
+            mime_type="audio/ogg",
+            size=1,
+            dc_id=2,
+            attributes=list(attributes),
+        )
+    )
+
+
+VOICE = _document(types.DocumentAttributeAudio(duration=1, voice=True))
+FORWARDED = types.MessageFwdHeader(date=None, from_name="Somebody")
+
+
+def _question(event):
+    with patch.object(plugin, "BOT_ID", 1):
+        return asyncio.run(plugin._lesson_question(event))
+
+
+async def _schedule(event, *, answer="Eine Antwort.", user=LEARNER):
     with (
         patch.object(
             lesson_notes.llm_chat_config, "load_config", return_value=_config(user)
         ),
         patch.object(plugin, "_title_settings", return_value={"choice": "expensive"}),
-        patch.object(plugin.lesson_notes, "note", new=AsyncMock()) as note,
+        patch.object(plugin, "BOT_ID", 1),
+        patch.object(plugin.lesson_notes.Writer, "note", new=AsyncMock()) as note,
     ):
-        plugin._schedule_lesson_notes(event, answer=answer, codex_p=True)
-        await asyncio.sleep(0)
+        plugin._schedule_lesson_notes(
+            event, note_id="70-9", answer=answer, codex_p=True
+        )
+        await asyncio.gather(*plugin._lesson_note_tasks)
     return note
 
 
@@ -202,7 +298,7 @@ def test_the_bot_notes_the_learners_message_without_the_shortcut():
     note = asyncio.run(_schedule(_event(".de Was heißt Treppe?")))
     sent = note.await_args.kwargs
     assert sent["note_id"] == "70-9"
-    assert sent["message"] == "Was heißt Treppe?"
+    assert sent["question"] == Question(text="Was heißt Treppe?")
     assert (sent["language"], sent["language_code"]) == ("German", "de")
 
 
@@ -219,15 +315,46 @@ def test_no_notes_for_others_or_for_the_bots_own_messages():
     assert not asyncio.run(_schedule(event, user=None)).called
     error = f"{plugin.BOT_META_INFO_PREFIX}No key."
     assert not asyncio.run(_schedule(event, answer=error)).called
+    assert not asyncio.run(_schedule(event, answer=" ")).called
 
 
 @pytest.mark.parametrize(
     "event, part",
     [
-        (_event("", voice=object()), "voice message"),
-        (_event("", file=object()), "file or picture"),
+        (_event(media=VOICE), "voice message"),
+        (_event(media=_document()), "file or picture"),
         (_event(".de"), "Nothing"),
     ],
 )
 def test_a_message_without_text_is_described(event, part):
-    assert part in plugin._lesson_question(event)
+    assert part in _question(event).described()
+
+
+def test_a_reply_to_ones_own_message_is_about_both():
+    event = _event(".de Richtig?", reply_to=_message("Ich sehe der Treppe", id=5))
+    assert _question(event) == Question(text="Ich sehe der Treppe\nRichtig?")
+
+
+def test_a_reply_to_the_teacher_is_only_the_learners_text():
+    event = _event("Die Treppe", reply_to=_message("Was ist das?", id=5, sender=1))
+    assert _question(event) == Question(text="Die Treppe")
+
+
+@pytest.mark.parametrize(
+    "fields", [dict(fwd_from=FORWARDED), dict(via_bot_id=3), dict(sender=8)]
+)
+def test_a_reply_to_somebody_elses_text_leaves_it_out(fields):
+    event = _event(
+        ".de Was heißt Treppe?",
+        reply_to=_message("Ich sehe der Treppe", id=5, **fields),
+    )
+    question = _question(event)
+    assert question == Question(text="Was heißt Treppe?", others_p=True)
+    assert "SOMEBODY ELSE" in question.described()
+
+
+def test_a_reply_target_that_cannot_be_loaded_is_not_taken_for_ones_own():
+    event = _event(".de", reply_to=_message("Ich sehe der Treppe", id=5))
+    event.client.get_messages.side_effect = ConnectionError()
+    with patch.object(plugin, "logger", create=True):
+        assert _question(event) == Question(others_p=True)

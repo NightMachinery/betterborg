@@ -88,24 +88,38 @@ for everybody unless the server's `~/.borg/llm_chat_config/llm_chat_config.json5
 lesson_notes_user: 123456789,
 ```
 
-`lesson_notes.wanted_p` is the only check. `/status` tells that account that notes are
-kept and where.
+`lesson_notes.writer_for` is the only check: it gives that account a `Writer`, and
+everybody else None. Only through a `Writer` can a model be asked for notes and the file
+be written. The model that answers has no part in it and no tool for it. `/status` tells
+that account that notes are kept and where.
 
 - **File:** `~/.borg/lesson-notes/de.jsonl`, one per language, readable only by the
   bot's user. The bot only adds lines. The game fetches them itself; the bot never
   connects to it and learns nothing from it.
-- **Line:** one JSON object per answer that has something to note, with `id` (chat and
-  message of the learner, so a second answer to one message counts once), up to 8
-  `words` and up to 5 `mistakes`. `lesson_notes.Notes` has the fields.
+- **Line:** one JSON object per answer that has something to note, with `id`, up to 8
+  `words` and up to 5 `mistakes`. `lesson_notes.Notes` has the fields. The `id` is the
+  chat and message of the learner, so a second answer to one message counts once. In
+  guest mode it is `guest-` and the id of the stored answer, since a guest chat is known
+  by the account ids of the people in it.
 - **Request:** after the answer is delivered, one background request to the cheapest
-  model of the account (what Auto means for titles) reads the learner's message and
+  model of the account (what Auto means for titles) reads the learner's own text and
   the answer, with `prompts/magic/lesson-notes.md`. If it fails, nothing is noted, and
   the bot's log says so without any text of the lesson.
 - **No mistakes:** differences in capitals or punctuation alone, and spelling that
   differs only by umlauts or swapped letters, are dropped in code. The prompt covers
   the other slips.
-- Voice messages count through the answer, which begins with what the bot heard.
-  Lessons in guest mode are not noted.
+- **Only the learner's own text:** their message, and the message it replies to if they
+  wrote that too. A message of somebody else, a forwarded one, one sent through a bot and
+  one without a known sender are left out, and the request says that the lesson was about
+  such a message. Its words are noted if the learner asked about them; its mistakes are
+  not. `lesson_notes.Question` holds the learner's side.
+- **Mistakes are checked in code too:** one is kept only if the words of `said` are in the
+  learner's own text. So mistakes in a picture are never noted.
+- **Voice messages** count through the answer, which begins with what the bot heard, so
+  that check does not apply to them, unless they reply to somebody else's message.
+- **Guest mode:** the same account's lessons are noted in chats the bot is not in. Only
+  the `from_id` of the message that called the bot says who the learner is. When another
+  person in the chat calls the bot, also inside the learner's lesson, nothing is noted.
 
 ## Rich messages in history
 

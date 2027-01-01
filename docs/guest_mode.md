@@ -331,8 +331,11 @@ chat. The handler keeps queries for at most 120 seconds.
   thirty times.
 - **Privacy**: the log records the caller, the model and the lengths, not the
   text; guest answers are not written to the conversation logs that `/log`
-  sends. Media cache keys of guest messages include the caller, since their
-  chat and message ids are the caller's view of the chat.
+  sends. Language lessons of the one account that `lesson_notes_user` names are
+  noted as in its own chat with the bot ("Lesson notes" in
+  docs/llm_chat_prompting.md): from that caller's own text and the answer, and
+  never for another caller. Media cache keys of guest messages include the
+  caller, since their chat and message ids are the caller's view of the chat.
 
 ## The STT bot (`stt_plugins/stt.py`)
 
